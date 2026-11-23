@@ -145,6 +145,9 @@ def prepare_receipt(doc):
         principal = flt(ticket.desired_principal) - flt(doc.additional_amortization)
         if principal < 0:
             frappe.throw("Amortization cannot exceed the remaining principal.")
-        expected = flt(principal * rate / 100, doc.precision("advance_interest"))
-        if abs(flt(doc.advance_interest) - expected) > 0.005:
-            frappe.throw("Advance interest does not match the ticket's saved rate. Refresh the receipt and recalculate before submitting.")
+        # Ordinary amortization collects principal only. Its ticket interest is
+        # recalculated on submission; the hidden advance_interest is not collected.
+        if doc.transaction_type == "Renewal w/ Amortization":
+            expected = flt(principal * rate / 100, doc.precision("advance_interest"))
+            if abs(flt(doc.advance_interest) - expected) > 0.005:
+                frappe.throw("Advance interest does not match the ticket's saved rate. Refresh the receipt and recalculate before submitting.")

@@ -120,7 +120,7 @@ class TestJewelryInterest(unittest.TestCase):
                          principal_amount=10000, additional_amortization=2000, advance_interest=80)
             rates.prepare_receipt(doc)
         doc.advance_interest = 400
-        doc.transaction_type = 'Amortization'
+        doc.transaction_type = 'Renewal w/ Amortization'
         with self.assertRaises(ValueError):
             rates.prepare_receipt(doc)
 
@@ -186,3 +186,29 @@ class TestJewelryInterest(unittest.TestCase):
                     '2027-03-21', 500, 'J-1', rates.TICKET, 'Branch A')
                 self.assertEqual(result['st_rate'], 0 if promo else 4)
                 self.assertEqual(result['promo_loan'], bool(promo))
+
+    def test_ordinary_amortization_does_not_require_advance_interest(self):
+        for rate in (5, 1):
+            self.api.get_doc.return_value = ticket(
+                desired_principal=35500, interest_rate=rate,
+                interest=35500 * rate / 100, use_promo_interest_rate=int(rate == 1))
+            for advance in (None, 0):
+                with self.subTest(rate=rate, advance=advance):
+                    doc = ticket(pawn_ticket_type=rates.TICKET, pawn_ticket_no='J-1',
+                        transaction_type='Amortization', principal_amount=35500,
+                        additional_amortization=5500, advance_interest=advance)
+                    rates.prepare_receipt(doc)
+                    self.assertEqual(doc.advance_interest, advance)
+
+    def test_renewal_with_amortization_requires_correct_advance_interest(self):
+        self.api.get_doc.return_value = ticket(desired_principal=35500, interest_rate=5, interest=1775)
+        for advance in (None, 0, 1775, 1500):
+            doc = ticket(pawn_ticket_type=rates.TICKET, pawn_ticket_no='J-1',
+                transaction_type='Renewal w/ Amortization', principal_amount=35500,
+                additional_amortization=5500, advance_interest=advance)
+            with self.subTest(advance=advance):
+                if advance == 1500:
+                    rates.prepare_receipt(doc)
+                else:
+                    with self.assertRaises(ValueError):
+                        rates.prepare_receipt(doc)
