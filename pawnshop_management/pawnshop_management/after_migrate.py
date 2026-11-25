@@ -1,6 +1,9 @@
 from pawnshop_management.pawnshop_management.patches.v1_0.sync_branch_field_layout import (
 	execute as sync_branch_field_layout,
 )
+from pawnshop_management.pawnshop_management.patches.v1_0.ensure_holiday_branch import (
+	execute as ensure_holiday_branch,
+)
 from pawnshop_management.pawnshop_management.patches.v1_0.sync_fund_transfer_workspaces import (
 	execute as sync_fund_transfer_workspaces,
 )
@@ -15,6 +18,7 @@ from pawnshop_management.pawnshop_management.patches.v1_0.sync_home_workflow_act
 def execute():
 	"""Synchronize database-managed custom fields and existing workspaces after schema sync."""
 	sync_branch_field_layout()
+	ensure_holiday_branch()
 	sync_fund_transfer_permissions()
 	sync_fund_transfer_workspaces()
 	sync_home_workflow_actions_shortcut()

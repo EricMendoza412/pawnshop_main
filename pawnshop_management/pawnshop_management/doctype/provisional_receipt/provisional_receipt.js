@@ -6,13 +6,12 @@
 var branch_code_no;
 var with_other_discount = false;
 var og_total_no_discount;
-let msgDisplayed = false; // Global flag
-let msgDisplayedTwo = false; // Global flag
 const VAULT_CUSTODIAN_REDEMPTION_MESSAGE = "The Vault Custodian is not allowed to transact a redemption type Provisional Receipt";
 
 frappe.ui.form.on('Provisional Receipt', {
 
 	onload: function(frm) {
+		reset_pr_computation(frm);
 
 		if(frappe.user_roles.includes('Administrator')){
 			frm.set_df_property('other_discount_st', 'hidden', 0);
@@ -42,6 +41,11 @@ frappe.ui.form.on('Provisional Receipt', {
 
 		frm.set_df_property('subasta_sales_no', 'hidden', 1)
 		frm.set_df_property('other_discount_tawad', 'hidden', 1);
+
+		if (frm.is_new() && frm.doc.amended_from && ['Renewal', 'Renewal w/ Amortization'].includes(frm.doc.transaction_type)) {
+			select_naming_series(frm);
+			get_new_pawn_ticket_no(frm);
+		}
 
 		frm.set_query('pawn_ticket_no', () => {
 			return {
@@ -91,6 +95,7 @@ frappe.ui.form.on('Provisional Receipt', {
 	},
 
 	refresh: function(frm) {
+		refresh_pr_computation(frm);
 		frm.toggle_display(['bank'], frm.doc.mode_of_payment === 'Bank Transfer' || frm.doc.mode_of_payment === 'Cash & Bank Transfer' || frm.doc.mode_of_payment === 'GCash & Bank Transfer');
 		frm.toggle_display(['bank_payment'], frm.doc.mode_of_payment === 'Cash & Bank Transfer' || frm.doc.mode_of_payment === 'GCash & Bank Transfer');
 		frm.toggle_display(['cash'], frm.doc.mode_of_payment === 'Cash & Bank Transfer' || frm.doc.mode_of_payment === 'Cash & GCash');
@@ -146,28 +151,18 @@ frappe.ui.form.on('Provisional Receipt', {
 		}
 
 		
-			//programmatically hide the cancel button
-			//frm.page.clear_primary_action();
-			if(!frappe.user_roles.includes('Administrator')){
-				frm.page.clear_secondary_action();
-			}
-
-			//programmatically hide the Menu items
-			frm.page.clear_menu();
-			
-
-			// Check if there is a submitted "Cash Position Report" document for today with the same "branch"
-			if (!frm.is_new() && frm.doc.docstatus == 1 && frm.doc.date_issued == frappe.datetime.nowdate()) {
-				frappe.db.count('Cash Position Report', {
-					filters: {
-						branch: frm.doc.branch,
-						date: frappe.datetime.nowdate(),
-						docstatus: 1
+			const isAdministrator = frappe.session.user === 'Administrator';
+			if (!frm.is_new() && frm.doc.docstatus === 1) {
+				frappe.call({
+					method: 'pawnshop_management.pawnshop_management.receipt_cancellation.get_cancellation_access',
+					args: {name: frm.doc.name}
+				}).then(response => {
+					if (!response.message.allowed) {
+						frm.page.clear_secondary_action();
+						return;
 					}
-				}).then(count => {
-					if (count === 0) {
-						// Only show button for Area Manager or Operations Manager
-						if (frappe.user_roles.includes('Area Manager') || frappe.user_roles.includes('Operations Manager') || frappe.user_roles.includes('Support Team')) {
+					if (response.message.allowed) {
+						if (isAdministrator || frappe.user_roles.includes('Area Manager') || frappe.user_roles.includes('Operations Manager') || frappe.user_roles.includes('Support Team')) {
 						frm.add_custom_button(__('Change Mode of Payment'), function() {
 							let dialog = new frappe.ui.Dialog({
 								title: 'Select Payment Method',
@@ -227,47 +222,14 @@ frappe.ui.form.on('Provisional Receipt', {
 									dialog.hide();
 	
 									frappe.confirm(__('Are you sure you want to cancel and amend this document?'), function() {
-										// Cancel the document
 										frappe.call({
-											method: 'frappe.client.cancel',
-											args: {
-												doctype: frm.doc.doctype,
-												name: frm.doc.name
-											},
+											method: 'pawnshop_management.pawnshop_management.receipt_cancellation.change_mode_of_payment',
+											args: {name: frm.doc.name, values: values},
+											freeze: true,
 											callback: function(response) {
 												if (!response.exc) {
-													// Create a new Provisional Receipt as an amended version
-													let new_doc = frappe.model.copy_doc(frm.doc);
-													new_doc.amended_from = frm.doc.name;
-													new_doc.mode_of_payment = values.payment_method;
-													new_doc.gcash_ref = values.gcash_ref;
-													new_doc.bank = values.bank;
-													new_doc.cash = values.cash;
-													new_doc.gcash_amount_payment = values.gcash_amount_payment;
-													new_doc.bank_payment = values.bank_payment;
-													frappe.call({
-														method: 'frappe.client.insert',
-														args: {
-															doc: new_doc
-														},
-														callback: function(response) {
-															if (!response.exc) {
-																// Submit the new document
-																frappe.call({
-																	method: 'frappe.client.submit',
-																	args: {
-																		doc: response.message
-																	},
-																	callback: function(submit_response) {
-																		if (!submit_response.exc) {
-																			frappe.msgprint(__('Provisional Receipt\'s mode of payment was successfully edited!'));
-																			frappe.set_route('Form', frm.doc.doctype, submit_response.message.name);
-																		}
-																	}
-																});
-															}
-														}
-													});
+													frappe.msgprint(__('Payment method updated.'));
+													frappe.set_route('Form', frm.doc.doctype, response.message);
 												}
 											}
 										});
@@ -367,6 +329,7 @@ frappe.ui.form.on('Provisional Receipt', {
 	branch: function(frm){
 		select_naming_series(frm);
 		block_vault_custodian_redemption(frm);
+		refresh_pr_computation(frm);
 	},
 
 	maturity_date: function(frm){
@@ -471,77 +434,23 @@ frappe.ui.form.on('Provisional Receipt', {
 		frm.toggle_display(['mode_of_payment'], frm.doc.pawn_ticket_no !== '');
 	},
 
-	pawn_ticket_no: function(frm){
-		frm.toggle_display(['mode_of_payment'], frm.doc.pawn_ticket_no !== '');
-		frappe.call({
-			method: "frappe.client.get_value",
-			args: {
-				doctype: frm.doc.pawn_ticket_type, // Replace with the actual doctype of your document
-				filters: {
-					name: frm.doc.pawn_ticket_no // Replace with the actual name of your document
-				},
-				fieldname: ['workflow_state','branch']
-			},
-			callback: function(response) {
-				var workflowState = response.message.workflow_state;
-				var branch = response.message.branch;
-
-						if(frm.doc.transaction_type != "Others"){
-							if(!((workflowState == "Active" || workflowState == "Expired" || workflowState == "Returned")&&(branch == frm.doc.branch))){
-								if (workflowState != null){
-									location.reload();
-									}
-								}
-						}
-
-							frm.set_df_property('pawn_ticket_no', 'read_only', 1);
-							frm.clear_table('items');
-							show_items(frm.doc.pawn_ticket_type, frm.doc.pawn_ticket_no);
-							frm.refresh_field('items');
-
-							if(frm.doc.transaction_type == 'Renewal' || frm.doc.transaction_type == 'Renewal w/ Amortization'){
-								get_new_pawn_ticket_no(frm);
-							}
-
-
-							frappe.db.get_list('Provisional Receipt', {
-								fields: ['additional_amortization','total','transaction_type'],
-								filters: {
-									pawn_ticket_type: frm.doc.pawn_ticket_type,
-									transaction_type: ['in',['Interest Payment','Amortization']],
-									pawn_ticket_no: frm.doc.pawn_ticket_no,
-									docstatus: 1
-								} 
-							}).then(records => {
-								
-								let total_amortizations = 0.00;
-								let temp_previous_interest_payment = 0.00
-
-								for (let index = 0; index < records.length; index++) {
-									
-									if(records[index].transaction_type == 'Amortization'){
-											total_amortizations += parseFloat(records[index].additional_amortization);
-										}else{
-											temp_previous_interest_payment += parseFloat(records[index].total);
-										}
-
-								}
-								frm.set_value('previous_interest_payment', temp_previous_interest_payment);
-								frm.set_value('amortization', total_amortizations);
-								
-								frm.refresh_field('previous_interest_payment');
-								frm.refresh_field('amortization');
-
-								if(frm.doc.transaction_type != "Others"){
-									calculate_interest(frm);
-								}
-								
-								var word = String(frm.doc.complete_name).lastIndexOf("Dummy");
-								console.log(word);
-								show_fields_for_dummy(frm)
-							})
-				}
-			});
+	pawn_ticket_no: async function(frm) {
+		frm.toggle_display(['mode_of_payment'], Boolean(frm.doc.pawn_ticket_no));
+		const doc = frm.doc;
+		const ticket = doc.pawn_ticket_no;
+		if (pr_can_compute(frm)) {
+			frm.clear_table('items');
+			show_items(frm.doc.pawn_ticket_type, ticket, frm);
+			frm.refresh_field('items');
+			if (['Renewal', 'Renewal w/ Amortization'].includes(doc.transaction_type)) {
+				get_new_pawn_ticket_no(frm);
+			}
+			show_fields_for_dummy(frm);
+		}
+		const result = await refresh_pr_computation(frm);
+		if (result && frm.doc === doc && doc.pawn_ticket_no === ticket) {
+			frm.set_df_property('pawn_ticket_no', 'read_only', 1);
+		}
 	},
 
 	complete_name: function(frm){
@@ -598,6 +507,7 @@ frappe.ui.form.on('Provisional Receipt', {
 				})
 		}
 		block_vault_custodian_redemption(frm);
+		refresh_pr_computation(frm);
 
 	},
 
@@ -694,10 +604,7 @@ frappe.ui.form.on('Provisional Receipt', {
 	},
 
 	date_issued: function(frm){
-
-	//for testing purposes
-		calculate_interest(frm);
-
+		return refresh_pr_computation(frm);
 	}
 });
 
@@ -804,93 +711,180 @@ function show_payment_fields(frm) {
 	frm.set_df_property('number_of_months_to_pay_in_advance', 'hidden', 0)
 }
 
-function calculate_interest(frm) {
-	const interest_ticket = frm.doc.pawn_ticket_no;
+// Computation state belongs to one form visit and one set of loan inputs.
+function pr_computation_key(frm) {
+	return JSON.stringify(['name', 'docstatus', 'transaction_type', 'pawn_ticket_type',
+		'pawn_ticket_no', 'date_issued', 'branch'].map(field => frm.doc[field] || ''));
+}
 
-	// For future overhauled interest calculation
-	
-	frappe.call({
-		method: "pawnshop_management.pawnshop_management.doctype.provisional_receipt.provisional_receipt.calculate_interest",
-		args: { date_issued: frm.doc.date_issued, 
-				maturity_date: frm.doc.maturity_date,
-				expiry_date: frm.doc.expiry_date, 
-				interest: frm.doc.interest,
-				pawn_ticket_no: frm.doc.pawn_ticket_no,
-				pawn_ticket_type: frm.doc.pawn_ticket_type,
-				branch: frm.doc.branch,
-				date_loan_granted: frm.doc.date_loan_granted
-		},
-		callback: function(response) {
-			if (response.message) {
-				if (frm.doc.pawn_ticket_no !== interest_ticket) return;
-				frm._promo_loan = Boolean(response.message.promo_loan);
-				// Assuming 'data_field' is a Data field in your Doctype
-				frm.set_value('interest_payment', response.message.value);
-				let Sunday = 0, Senior = 0;
-				if (response.message.withSunday == 'Yes') {
-					Sunday = 1;
-				}
-				if (response.message.age >= 60) {
-					Senior = 1;
-				}
-				if (!msgDisplayed && response.message.st_rate == 0){
-					frappe.msgprint({
-						title: __('Computation'),
-						message: __('<b>Months accrued: ' + response.message.months_accrued + '</b>' +
-						'<br><br><b>Total "Tawad" days: ' + response.message.tawad_days + '</b>' + 
-						'<br>&nbsp;&nbsp;&nbsp;&nbsp;Standard: 2' +
-						'<br>&nbsp;&nbsp;&nbsp;&nbsp;Sunday: '+ Sunday +
-						'<br>&nbsp;&nbsp;&nbsp;&nbsp;Senior Citizen: '+ Senior + ' (Age: '+ response.message.age +')'+
-						'<br>&nbsp;&nbsp;&nbsp;&nbsp;Holiday: ' + response.message.holiday_ctr
-					)
-					});
-				
-					msgDisplayed = true; // Prevent further calls
-				}
-				
-				
-				if (!msgDisplayedTwo && response.message.st_rate != 0) {
-					frappe.msgprint({
-						title: __('Computation'),
-						message: __('<b>Short term rate: '+ response.message.st_rate + '% </b>' +
-							'<br><b>Skipped days:</b>' +
-							'<br>&nbsp;&nbsp;&nbsp;&nbsp;Sunday: '+ Sunday +
-							'<br>&nbsp;&nbsp;&nbsp;&nbsp;Holiday: ' + response.message.holiday_ctr +
-							'<br><br>Note: 1-3 days = 4%, 4-6 days = 3%' 
-						)
-					});
-					msgDisplayedTwo = true; // Prevent further calls
-				}
-				calculate_total_amount(frm);
-				if (frm.doc.transaction_type == "Redemption" && response.message.st_rate != 0) {
-					frm.set_value('other_discount_st',response.message.st_rate+'%');
-				}else{
-					frm.set_value('other_discount_st','None');
-				}
-				if (frm._promo_loan) {
-					frm.set_value('discount', 0);
-					frm.set_df_property('other_discount_st', 'hidden', 1);
-					frm.set_df_property('discount', 'hidden', 1);
-					calculate_total_amount(frm);
-				}
+function pr_can_compute(frm) {
+	return Number(frm.doc.docstatus || 0) === 0 &&
+		['Redemption', 'Renewal', 'Renewal w/ Amortization', 'Amortization', 'Interest Payment'].includes(frm.doc.transaction_type) &&
+		['Pawn Ticket Jewelry', 'Pawn Ticket Non Jewelry'].includes(frm.doc.pawn_ticket_type) &&
+		Boolean(frm.doc.pawn_ticket_no && frm.doc.date_issued && frm.doc.branch);
+}
+
+function reset_pr_computation(frm) {
+	if (frm._pr_computation && frm._pr_computation.dialog) frm._pr_computation.dialog.hide();
+	frm._pr_computation = null;
+}
+
+function refresh_pr_computation_button(frm) {
+	frm.remove_custom_button(__('View Computation'));
+	if (pr_can_compute(frm)) {
+		frm.add_custom_button(__('View Computation'), () => calculate_interest(frm, {reopen: true}));
+	}
+}
+
+function refresh_pr_computation(frm) {
+	if (!frm._pr_computation_route_listener) {
+		frm._pr_computation_route_listener = true;
+		frappe.router.on('change', () => {
+			const route = frappe.get_route();
+			if (route[0] !== 'Form' || route[1] !== frm.doc.doctype || route[2] !== frm.doc.name) {
+				reset_pr_computation(frm);
 			}
-		}
-	});
+		});
+	}
+	refresh_pr_computation_button(frm);
+	return calculate_interest(frm);
+}
 
-//Old codes of Rabie
-	// frm.set_value('interest_payment', 0.00);
-	// frm.refresh_field('interest_payment');
-	
-	// var date_today = frm.doc.date_issued;											//frappe.datetime.get_today()
-	// if (date_today > frm.doc.maturity_date && date_today < frm.doc.expiry_date) {
-	// 	calculate_maturity_date_interest(frm);
-	// 	console.log("F1");
-	// } else if (date_today >= frm.doc.expiry_date) {
-	// 	calculate_expiry_date_interest(frm);
-	// 	console.log("F2");
-	// } else if (date_today <= frm.doc.maturity_date){
-	// 	calculate_total_amount(frm);
-	// }
+function pr_counted_holidays_table(result) {
+	const holidays = result.counted_holidays;
+	if (!Array.isArray(holidays) || !holidays.length) return '';
+	const escape = value => frappe.utils.escape_html(String(value || ''));
+	const rows = [...holidays].sort((a, b) => String(a.date).localeCompare(String(b.date)))
+		.map(holiday => `<tr><td class="text-nowrap">${escape(holiday.date)}</td><td>${escape(holiday.description)}</td></tr>`).join('');
+	return `<div class="table-responsive mt-3"><table class="table table-bordered table-sm">
+		<thead><tr><th scope="col">${escape(__('Date'))}</th><th scope="col">${escape(__('Holiday / Description'))}</th></tr></thead>
+		<tbody>${rows}</tbody></table></div>`;
+}
+
+function show_pr_computation(frm, state) {
+	if (!state.dialog) {
+		const result = state.result;
+		const sunday = result.withSunday === 'Yes' ? 1 : 0;
+		const senior = Number(result.age) >= 60 ? 1 : 0;
+		const number = value => Number.isFinite(Number(value)) ? Number(value) : 0;
+		const holidayTable = pr_counted_holidays_table(result);
+		const details = Number(result.st_rate) === 0
+			? `<b>Months accrued: ${number(result.months_accrued)}</b>
+				<br><br><b>Total "Tawad" days: ${number(result.tawad_days)}</b>
+				<br>&nbsp;&nbsp;&nbsp;&nbsp;Standard: 2
+				<br>&nbsp;&nbsp;&nbsp;&nbsp;Sunday: ${sunday}
+				<br>&nbsp;&nbsp;&nbsp;&nbsp;Senior Citizen: ${senior} (Age: ${number(result.age)})
+				<br>&nbsp;&nbsp;&nbsp;&nbsp;Holiday: ${number(result.holiday_ctr)}${holidayTable}`
+			: `<b>Short term rate: ${number(result.st_rate)}%</b>
+				<br><b>Skipped days:</b>
+				<br>&nbsp;&nbsp;&nbsp;&nbsp;Sunday: ${sunday}
+				<br>&nbsp;&nbsp;&nbsp;&nbsp;Holiday: ${number(result.holiday_ctr)}${holidayTable}
+				<br><br>Note: 1-3 days = 4%, 4-6 days = 3%`;
+		state.dialog = new frappe.ui.Dialog({
+			title: __('Computation'),
+			fields: [{fieldname: 'details', fieldtype: 'HTML', options: details}]
+		});
+	}
+	state.dialog.show();
+}
+
+function calculate_interest(frm, options = {}) {
+	if (!pr_can_compute(frm)) {
+		reset_pr_computation(frm);
+		return Promise.resolve(null);
+	}
+	const key = pr_computation_key(frm);
+	const previous = frm._pr_computation;
+	if (previous && previous.key === key) {
+		if (previous.pending) return previous.pending;
+		if (previous.result) {
+			if (options.reopen) show_pr_computation(frm, previous);
+			return Promise.resolve(previous.result);
+		}
+	}
+	reset_pr_computation(frm);
+	const doc = frm.doc;
+	const inputs = {...doc};
+	const state = {key};
+	frm._pr_computation = state;
+	const current = () => frm.doc === doc && frm._pr_computation === state &&
+		pr_can_compute(frm) && pr_computation_key(frm) === key;
+	state.pending = (async () => {
+		try {
+			// Use rejecting RPC promises: frappe.db.get_list in v13 can remain pending on errors.
+			const [ticketResponse, historyResponse] = await Promise.all([
+				frappe.call({method: 'frappe.client.get_value', args: {
+					doctype: inputs.pawn_ticket_type, filters: {name: inputs.pawn_ticket_no},
+					fieldname: ['workflow_state', 'branch', 'date_loan_granted', 'maturity_date',
+						'expiry_date', 'interest', 'desired_principal']
+				}}),
+				frappe.call({method: 'frappe.client.get_list', args: {
+					doctype: 'Provisional Receipt', fields: ['additional_amortization', 'total', 'transaction_type'],
+					filters: {pawn_ticket_type: inputs.pawn_ticket_type, pawn_ticket_no: inputs.pawn_ticket_no,
+						transaction_type: ['in', ['Interest Payment', 'Amortization']], docstatus: 1},
+					limit_page_length: 0
+				}})
+			]);
+			if (!current()) return null;
+			const ticket = ticketResponse.message;
+			if (!ticket || !['Active', 'Expired', 'Returned'].includes(ticket.workflow_state) || ticket.branch !== inputs.branch) {
+				throw new Error(__('Select an Active, Expired or Returned Pawn Ticket from this branch.'));
+			}
+			if (!ticket.date_loan_granted || !ticket.maturity_date || !ticket.expiry_date ||
+				ticket.interest == null || !Number.isFinite(Number(ticket.interest))) {
+				throw new Error(__('The Pawn Ticket is missing valid loan dates or monthly interest.'));
+			}
+			if (!Array.isArray(historyResponse.message)) throw new Error(__('Payment history could not be loaded.'));
+			let amortization = 0, interestPaid = 0;
+			for (const row of historyResponse.message) {
+				if (row.transaction_type === 'Amortization') amortization += Number(row.additional_amortization || 0);
+				else interestPaid += Number(row.total || 0);
+			}
+			const response = await frappe.call({
+				method: 'pawnshop_management.pawnshop_management.doctype.provisional_receipt.provisional_receipt.calculate_interest',
+				args: {date_issued: inputs.date_issued, maturity_date: ticket.maturity_date,
+					expiry_date: ticket.expiry_date, interest: ticket.interest,
+					pawn_ticket_no: inputs.pawn_ticket_no, pawn_ticket_type: inputs.pawn_ticket_type,
+					branch: inputs.branch, date_loan_granted: ticket.date_loan_granted}
+			});
+			if (!current()) return null;
+			const result = response.message;
+			if (!result || result.value == null || !Number.isFinite(Number(result.value)) || result.st_rate == null) {
+				throw new Error(__('No valid computation was returned.'));
+			}
+			frm._promo_loan = Boolean(result.promo_loan);
+			await frm.set_value({date_loan_granted: ticket.date_loan_granted, maturity_date: ticket.maturity_date,
+				expiry_date: ticket.expiry_date, interest: ticket.interest, principal_amount: ticket.desired_principal,
+				previous_interest_payment: interestPaid, amortization});
+			if (!current()) return null;
+			await frm.set_value('interest_payment', result.value);
+			if (!current()) return null;
+			calculate_total_amount(frm);
+			await frm.set_value('other_discount_st', inputs.transaction_type === 'Redemption' && Number(result.st_rate) !== 0
+				? result.st_rate + '%' : 'None');
+			if (!current()) return null;
+			if (frm._promo_loan) {
+				await frm.set_value('discount', 0);
+				if (!current()) return null;
+				frm.set_df_property('other_discount_st', 'hidden', 1);
+				frm.set_df_property('discount', 'hidden', 1);
+				calculate_total_amount(frm);
+			}
+			state.result = result;
+			show_pr_computation(frm, state);
+			return result;
+		} catch (error) {
+			if (current()) {
+				const detail = error instanceof Error ? frappe.utils.escape_html(error.message) + '<br><br>' : '';
+				frappe.msgprint({title: __('Computation unavailable'), indicator: 'red',
+					message: detail + __('Unable to calculate this receipt. Check the Pawn Ticket details and connection, then click View Computation to retry.')});
+			}
+			return null;
+		} finally {
+			state.pending = null;
+		}
+	})();
+	return state.pending;
 }
 
 function calculate_total_amount(frm){
@@ -1319,24 +1313,26 @@ function calculate_expiry_date_interest(frm) {
 	});
 }
 
-function show_items(doctype, doc_name, doc_table_name = null) {
+function show_items(doctype, doc_name, frm) {
+	const doc = frm.doc;
 	frappe.db.get_doc(doctype, doc_name).then(function(r){
+		if (frm.doc !== doc || doc.pawn_ticket_type !== doctype || doc.pawn_ticket_no !== doc_name || Number(doc.docstatus || 0) !== 0) return;
 		if (doctype == "Pawn Ticket Non Jewelry") {
 			var item_list = r.non_jewelry_items
 			for (let index = 0; index < item_list.length; index++) {
-				let childTable = cur_frm.add_child("items");
+				let childTable = frm.add_child("items");
 				childTable.item_code = item_list[index].item_no;
 				childTable.description = item_list[index].model + ", " + item_list[index].model_number
 			}
-			cur_frm.refresh_field('items')
+			frm.refresh_field('items')
 		} else if (doctype == "Pawn Ticket Jewelry") {
 			var item_list = r.jewelry_items
 			for (let index = 0; index < item_list.length; index++) {
-				let childTable = cur_frm.add_child("items");
+				let childTable = frm.add_child("items");
 				childTable.item_code = item_list[index].item_no;
 				childTable.description = item_list[index].type + ", " + item_list[index].karat + ", " + item_list[index].karat_category + ", " + item_list[index].color;
 			}
-			cur_frm.refresh_field('items')
+			frm.refresh_field('items')
 		}
 		
 	})

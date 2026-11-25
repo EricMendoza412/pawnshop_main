@@ -36,3 +36,4 @@ pawnshop_management.pawnshop_management.patches.v1_0.configure_bulk_nj_transfer_
 pawnshop_management.pawnshop_management.patches.v1_0.enable_models_price_approval
 
 pawnshop_management.pawnshop_management.patches.v1_0.backfill_jewelry_interest_rates
+pawnshop_management.pawnshop_management.patches.v1_0.ensure_holiday_branch

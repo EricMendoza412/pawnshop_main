@@ -54,9 +54,19 @@
   "gcash_ref",
   "bank_payment",
   "bank",
-  "amended_from"
+  "amended_from",
+  "cancellation_context"
  ],
  "fields": [
+  {
+   "fieldname": "cancellation_context",
+   "fieldtype": "Long Text",
+   "label": "Cancellation Context",
+   "hidden": 1,
+   "read_only": 1,
+   "no_copy": 1,
+   "print_hide": 1
+  },
   {
    "fieldname": "column_break_10",
    "fieldtype": "Column Break"

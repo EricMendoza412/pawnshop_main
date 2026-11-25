@@ -2,14 +2,19 @@
 # For license information, please see license.txt
 
 from datetime import datetime
+from bs4 import BeautifulSoup
 from pydoc import Doc, doc
 from frappe.utils import add_to_date, today, cstr
 import frappe
 from frappe.model.document import Document
 from pawnshop_management.pawnshop_management.jewelry_interest import prepare_receipt, resolve_rate
 from pawnshop_management.pawnshop_management.loan_dates import set_pawn_ticket_dates
-from frappe.utils import flt, cint
+from frappe.utils import flt, cint, getdate
 from pawnshop_management.pawnshop_management.utils import validate_unique_pawn_ticket_name
+from pawnshop_management.pawnshop_management.receipt_cancellation import (
+	apply_cancellation, is_payment_replacement, prepare_cancellation, prepare_submission,
+	prepare_payment_replacement, restore_fetched_fields,
+)
 
 
 VAULT_CUSTODIAN_REDEMPTION_MESSAGE = "The Vault Custodian is not allowed to transact a redemption type Provisional Receipt"
@@ -45,6 +50,7 @@ def calculate_interest(date_issued, date_loan_granted, maturity_date, expiry_dat
 	add_initial_mo_acc = 0
 	tawad_days = 2 #default 2 tawad days
 	holiday_ctr = 0
+	counted_holidays = []
 
 	# check if customer is a senior, if yes make tawad days 3
 	customer_birthday = frappe.get_value(pawn_ticket_type, pawn_ticket_no, "customer_birthday")
@@ -62,9 +68,23 @@ def calculate_interest(date_issued, date_loan_granted, maturity_date, expiry_dat
 	holiday_records = frappe.get_all(
 		"Holiday",
 		filters={"branch": branch,"parent": holiday_list},  # Filter by the correct branch and use correct holiday list
-		fields=["holiday_date", "branch"]
+		fields=["holiday_date", "branch", "description"]
 		)
-	holiday_set = {(h["holiday_date"], h["branch"]) for h in holiday_records}# Convert to a set for fast lookup
+	# Multiple entries on one date still contribute only one holiday day.
+	holiday_descriptions = {}
+	for holiday in holiday_records:
+		key = (getdate(holiday["holiday_date"]), holiday["branch"])
+		descriptions = holiday_descriptions.setdefault(key, set())
+		description = BeautifulSoup(holiday.get("description") or "", "html.parser").get_text(" ", strip=True)
+		if description:
+			descriptions.add(description)
+	holiday_set = set(holiday_descriptions)
+
+	def record_counted_holiday(day):
+		counted_holidays.append({
+			"date": day.isoformat(),
+			"description": "; ".join(sorted(holiday_descriptions[(day, branch)]))
+		})
 
     
 	# Compare dates and compute interest category
@@ -109,6 +129,7 @@ def calculate_interest(date_issued, date_loan_granted, maturity_date, expiry_dat
 						x += 1  # Extend loop range
 						st_ctr -= 1 # offset. Hindi kasama sa bilang ang Holiday
 						holiday_ctr += 1
+						record_counted_holiday(next_day.date())
 						tawad_days += 1
 			st_ctr +=1
 			i += 1  # Move to the next day
@@ -120,7 +141,8 @@ def calculate_interest(date_issued, date_loan_granted, maturity_date, expiry_dat
 			"tawad_days": tawad_days,
 			"st_rate": 0 if promo_loan else short_term_rate,
 			"promo_loan": promo_loan,
-			"holiday_ctr": holiday_ctr
+			"holiday_ctr": holiday_ctr,
+			"counted_holidays": counted_holidays
 			}
 
 	elif date_issued > expiry_date:
@@ -181,6 +203,7 @@ def calculate_interest(date_issued, date_loan_granted, maturity_date, expiry_dat
 				tawad_days += 1  # Increase tawad days for holidays
 				x += 1  # Extend loop range
 				holiday_ctr += 1
+				record_counted_holiday(next_day.date())
 		
 		i += 1  # Move to the next day
 		
@@ -200,10 +223,14 @@ def calculate_interest(date_issued, date_loan_granted, maturity_date, expiry_dat
 		"tawad_days": tawad_days,
 		"st_rate": 0 if promo_loan else short_term_rate,
 		"promo_loan": promo_loan,
-		"holiday_ctr": holiday_ctr
+		"holiday_ctr": holiday_ctr,
+		"counted_holidays": counted_holidays
     }
 
 class ProvisionalReceipt(Document):
+
+	def before_validate(self):
+		prepare_payment_replacement(self)
 
 	def validate(self):
 		if self.is_new() and self.transaction_type == "Redemption" and self.branch:
@@ -217,7 +244,7 @@ class ProvisionalReceipt(Document):
 				msg='Payment does not amount to total fee',
 			)
 		# check if ameneded
-		if self.transaction_type in ("Renewal", "Renewal w/ Amortization") and not self.amended_from:
+		if self.transaction_type in ("Renewal", "Renewal w/ Amortization") and not is_payment_replacement(self):
 			if not self.new_pawn_ticket_no:
 				frappe.throw(
 					msg="New Pawn Ticket No is required before submitting a renewal Provisional Receipt.",
@@ -230,9 +257,21 @@ class ProvisionalReceipt(Document):
 		
 
 	def before_submit(self):
+		if is_payment_replacement(self):
+			return
+		prepare_submission(self)
 		prepare_receipt(self)
 
+	def before_cancel(self):
+		self.flags.pr_cancellation_plan = prepare_cancellation(self)
+		restore_fetched_fields(self, self.flags.pr_cancellation_plan.receipt)
+
+	def on_cancel(self):
+		apply_cancellation(self, self.flags.pr_cancellation_plan)
+
 	def on_submit(self):
+		if is_payment_replacement(self):
+			return
 
 		# if an error occurs such as "The document has been modified. Please refresh" or something like that, do not continue submission
 		current_modified = frappe.db.get_value(self.doctype, self.name, "modified")
@@ -259,23 +298,19 @@ class ProvisionalReceipt(Document):
 		
 		if self.transaction_type == "Redemption":				# Change status of the current PT
 			frappe.db.set_value(self.pawn_ticket_type, self.pawn_ticket_no, 'workflow_state', 'Redeemed')
-			frappe.db.commit()
 			if self.pawn_ticket_no != "":
 				frappe.db.set_value(self.pawn_ticket_type, self.pawn_ticket_no, 'change_status_date', today())
-				frappe.db.commit()
 			doc = frappe.get_doc(self.pawn_ticket_type, self.pawn_ticket_no)
 			if self.pawn_ticket_type == 'Pawn Ticket Non Jewelry':
 				for items in doc.get('non_jewelry_items'):
 					frappe.db.set_value('Non Jewelry Items', items.item_no, 'workflow_state', 'Redeemed')
-					frappe.db.commit()
 			elif self.pawn_ticket_type == 'Pawn Ticket Jewelry':
 				for items in doc.get('jewelry_items'):
 					frappe.db.set_value('Jewelry Items', items.item_no, 'workflow_state', 'Redeemed')
-					frappe.db.commit()
 		elif self.transaction_type == "Amortization":
 			self.amortization += self.additional_amortization
 
-		if (self.transaction_type == "Renewal" or self.transaction_type == "Renewal w/ Amortization") and not self.amended_from: # Create New Pawn Ticket
+		if self.transaction_type in ("Renewal", "Renewal w/ Amortization"): # Create New Pawn Ticket
 			try:
 				previous_pawn_ticket = frappe.get_doc(self.pawn_ticket_type, self.pawn_ticket_no)
 				new_pawn_ticket = frappe.new_doc(self.pawn_ticket_type)
@@ -358,7 +393,7 @@ class ProvisionalReceipt(Document):
 					title="Pawn Ticket Creation Failed"
 				)
 
-		elif self.transaction_type == "Amortization" and not self.amended_from:
+		elif self.transaction_type == "Amortization":
 			if self.pawn_ticket_type == "Pawn Ticket Non Jewelry":
 				used_int_rate = frappe.db.get_value(self.pawn_ticket_type, self.pawn_ticket_no, "interest_rate")
 				desired_principal = self.principal_amount - self.additional_amortization
@@ -372,7 +407,6 @@ class ProvisionalReceipt(Document):
 					'interest': interest,
 					'net_proceeds': net_proceeds
 				})
-				frappe.db.commit()
 
 			elif self.pawn_ticket_type == "Pawn Ticket Jewelry":
 				desired_principal = self.principal_amount - self.additional_amortization
@@ -383,7 +417,6 @@ class ProvisionalReceipt(Document):
 					'interest': interest,
 					'net_proceeds': net_proceeds
 				})
-				frappe.db.commit()
 		# elif self.transaction_type == "Renewal w/ Amortization":
 		# 	if "Dummy" in self.complete_name:
 		# 		if self.pawn_ticket_type == "Pawn Ticket Jewelry":
