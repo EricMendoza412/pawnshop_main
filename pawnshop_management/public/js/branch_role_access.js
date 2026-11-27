@@ -33,7 +33,7 @@
 
 	let hasVaultCustodianAccess = true;
 	let matchesBranchFilterRoleProfile = false;
-	let fundTransferAccess = { has_any_access: true, fx_cashier: true, remittance_cashier: true };
+	let fundTransferAccess = { has_any_access: true, can_view_foreign_exchange: true, fx_cashier: true, remittance_cashier: true };
 
 	function loadBranchRoles() {
 		if (!frappe.session || frappe.session.user === "Guest") return;
@@ -119,13 +119,14 @@
 	}
 
 	function applyFundTransferVisibility() {
-		setNavigationVisibility(["Foreign Exchange"], Boolean(fundTransferAccess.fx_cashier), "fundTransferFxHidden");
+		setNavigationVisibility(["Foreign Exchange"], Boolean(fundTransferAccess.can_view_foreign_exchange), "fundTransferFxHidden");
+		setNavigationVisibility(["New FX Selling"], Boolean(fundTransferAccess.fx_cashier), "fundTransferFxCreateHidden");
 		setNavigationVisibility(["Remittance"], Boolean(fundTransferAccess.remittance_cashier), "fundTransferRemitHidden");
 		setNavigationVisibility(["Fund Transfer", "New Fund Transfer"], Boolean(fundTransferAccess.has_any_access), "fundTransferLinkHidden");
 
 		const route = frappe.get_route ? frappe.get_route().join("/") : "";
 		if (
-			(routeMatchesWorkspace(route, "Foreign Exchange") && !fundTransferAccess.fx_cashier)
+			(routeMatchesWorkspace(route, "Foreign Exchange") && !fundTransferAccess.can_view_foreign_exchange)
 			|| (routeMatchesWorkspace(route, "Remittance") && !fundTransferAccess.remittance_cashier)
 		) {
 			frappe.set_route("workspace", "Pawnshop Management");

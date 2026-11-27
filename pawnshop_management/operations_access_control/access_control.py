@@ -226,6 +226,7 @@ def get_fund_transfer_access():
 			"remittance_cashier": True,
 			"rover": True,
 			"accounting_analyst": True,
+			"can_view_foreign_exchange": True,
 			"has_any_access": True,
 		}
 
@@ -242,5 +243,6 @@ def get_fund_transfer_access():
 	roles = set(frappe.get_roles(user))
 	access["rover"] = "Rover" in roles
 	access["accounting_analyst"] = "Accounting Analyst" in roles
+	access["can_view_foreign_exchange"] = access["fx_cashier"] or "Auditor" in roles
 	access["has_any_access"] = any(access.values())
 	return access
