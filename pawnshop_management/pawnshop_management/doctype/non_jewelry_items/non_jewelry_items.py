@@ -12,6 +12,16 @@ class NonJewelryItems(Document):
 		self.validate_approved_model_pricing()
 		self.validate_esim_only()
 		self.validate_assistant_appraiser_edit()
+		self.validate_main_appraiser_edit()
+
+	def validate_main_appraiser_edit(self):
+		if frappe.session.user == "Administrator":
+			return
+
+		previous_doc = self.get_doc_before_save()
+		expected_appraiser = previous_doc.main_appraiser if previous_doc else frappe.session.user
+		if self.main_appraiser != expected_appraiser:
+			frappe.throw("Only Administrator can edit Main Appraiser.")
 
 	def validate_approved_model_pricing(self):
 		old = self.get_doc_before_save()

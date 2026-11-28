@@ -213,6 +213,7 @@ frappe.ui.form.on('Non Jewelry Items', {
 	},
 
 	refresh: function(frm){
+		frm.set_df_property('main_appraiser', 'read_only', frappe.session.user === 'Administrator' ? 0 : 1);
 		update_battery_health_fields(frm);
 		update_esim_only_controls(frm);
 		toggle_subastado_fields(frm);
