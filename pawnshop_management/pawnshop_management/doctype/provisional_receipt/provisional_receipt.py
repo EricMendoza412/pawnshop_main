@@ -62,18 +62,21 @@ def calculate_interest(date_issued, date_loan_granted, maturity_date, expiry_dat
 		tawad_days += 1
 	compare_date = 0
 
-	# Get the assigned Holiday List for this pawn ticket type
+	# Use the configured Holidays list for all pawn ticket types
 	holiday_list = frappe.get_value("Holiday List", {"name": "Holidays"}, "name")
 	# Get holidays only from the selected Holiday List
 	holiday_records = frappe.get_all(
 		"Holiday",
-		filters={"branch": branch,"parent": holiday_list},  # Filter by the correct branch and use correct holiday list
-		fields=["holiday_date", "branch", "description"]
+		filters={"parent": holiday_list},
+		or_filters={"branch": branch, "apply_to_all_branches": 1},
+		fields=["holiday_date", "branch", "description", "apply_to_all_branches"]
 		)
 	# Multiple entries on one date still contribute only one holiday day.
 	holiday_descriptions = {}
 	for holiday in holiday_records:
-		key = (getdate(holiday["holiday_date"]), holiday["branch"])
+		if not (cint(holiday.get("apply_to_all_branches")) or holiday.get("branch") == branch):
+			continue
+		key = getdate(holiday["holiday_date"])
 		descriptions = holiday_descriptions.setdefault(key, set())
 		description = BeautifulSoup(holiday.get("description") or "", "html.parser").get_text(" ", strip=True)
 		if description:
@@ -83,7 +86,7 @@ def calculate_interest(date_issued, date_loan_granted, maturity_date, expiry_dat
 	def record_counted_holiday(day):
 		counted_holidays.append({
 			"date": day.isoformat(),
-			"description": "; ".join(sorted(holiday_descriptions[(day, branch)]))
+			"description": "; ".join(sorted(holiday_descriptions[day]))
 		})
 
     
@@ -121,8 +124,8 @@ def calculate_interest(date_issued, date_loan_granted, maturity_date, expiry_dat
 				x += 1  # Increase the range to check newly added days
 				st_ctr -= 1 # offset. Hindi kasama sa bilang ang Sunday
 			
-			# Check if it's a holiday AND belongs to the specified branch
-			if (next_day.date(), branch) in holiday_set:
+			# Check applicable holidays, including those shared by all branches
+			if next_day.date() in holiday_set:
 				if sundayCtr == 0: #to avoid double increment for x loop
 					#check if DLG is a holiday, if yes, do not include in Holiday tawad
 					if i != 0:
@@ -197,8 +200,8 @@ def calculate_interest(date_issued, date_loan_granted, maturity_date, expiry_dat
 			sundayCtr = 1
 			x += 1  # Increase the range to check newly added days
 		
-		# Check if it's a holiday AND belongs to the specified branch
-		if (next_day.date(), branch) in holiday_set:
+		# Check applicable holidays, including those shared by all branches
+		if next_day.date() in holiday_set:
 			if sundayCtr == 0: #to avoid double increment for Tawad days and x loop
 				tawad_days += 1  # Increase tawad days for holidays
 				x += 1  # Extend loop range

@@ -129,6 +129,9 @@ has_permission = {
 # }
 
 doc_events = {
+	"Holiday List": {
+		"validate": "pawnshop_management.pawnshop_management.holidays.validate_holiday_branches",
+	},
 	"Contact": {
 		"validate": "pawnshop_management.pawnshop_management.doc_events.validate_contact",
 	}

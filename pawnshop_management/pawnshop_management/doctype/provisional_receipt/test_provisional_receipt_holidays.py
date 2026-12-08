@@ -24,7 +24,8 @@ class TestCountedHolidays(unittest.TestCase):
                 '2026-11-10', '2026-11-02' if short else '2026-10-06',
                 '2026-12-02' if short else '2026-11-06', '2027-01-06',
                 270, 'PT-1', kind, 'Branch A')
-            self.assertEqual(api.get_all.call_args.kwargs['filters'], {'branch': 'Branch A', 'parent': 'Holidays'})
+            self.assertEqual(api.get_all.call_args.kwargs['filters'], {'parent': 'Holidays'})
+            self.assertEqual(api.get_all.call_args.kwargs['or_filters'], {'branch': 'Branch A', 'apply_to_all_branches': 1})
             self.assertIn('description', api.get_all.call_args.kwargs['fields'])
         self.assertEqual(result['holiday_ctr'], len(result['counted_holidays']))
         return result
@@ -77,3 +78,21 @@ class TestCountedHolidays(unittest.TestCase):
         result = self.calculate([holiday('2026-11-03', 'Holiday')], short=True, kind='Pawn Ticket Jewelry', promo=True)
         self.assertEqual(result['st_rate'], 0)
         self.assertEqual(result['counted_holidays'], [{'date': '2026-11-03', 'description': 'Holiday'}])
+
+    def test_global_holiday_counts_without_branch_in_both_windows(self):
+        row = dict(holiday('2026-11-06', 'National', None), apply_to_all_branches=1)
+        for short in (True, False):
+            result = self.calculate([row], short=short)
+            self.assertEqual(result['counted_holidays'], [{'date': '2026-11-06', 'description': 'National'}])
+
+    def test_global_and_local_overlap_count_once(self):
+        rows = [dict(holiday('2026-11-06', 'National', None), apply_to_all_branches=1),
+                holiday('2026-11-06', 'Local'), holiday('2026-11-06', 'Other', 'Branch B')]
+        for short in (True, False):
+            result = self.calculate(rows, short=short)
+            self.assertEqual(result['holiday_ctr'], 1)
+            self.assertEqual(result['counted_holidays'][0]['description'], 'Local; National')
+
+    def test_blank_branch_without_global_flag_does_not_count(self):
+        for short in (True, False):
+            self.assertEqual(self.calculate([holiday('2026-11-06', branch=None)], short=short)['holiday_ctr'], 0)

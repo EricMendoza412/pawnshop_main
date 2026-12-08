@@ -9,6 +9,11 @@ def execute():
         "DocField", {"parent": "Holiday", "fieldname": "branch"},
         ["fieldtype", "options"], as_dict=True,
     )
+    branch_rules = {
+        "reqd": 0, "hidden": 0, "in_list_view": 1, "columns": 2,
+        "depends_on": "eval:!doc.apply_to_all_branches",
+        "mandatory_depends_on": "eval:!doc.apply_to_all_branches",
+    }
     if standard:
         # Older sites added branch directly to ERPNext's standard DocType. Do not
         # create a duplicate; after schema sync removes it, create the Custom Field.
@@ -21,17 +26,32 @@ def execute():
             "fieldtype": "Link",
             "options": "Branch",
             "insert_after": "description",
-            "reqd": 1,
+            "reqd": 0,
             "hidden": 0,
             "in_list_view": 1,
             "columns": 2,
+            "depends_on": branch_rules["depends_on"],
+            "mandatory_depends_on": branch_rules["mandatory_depends_on"],
         }]}, update=True)
 
-    # Existing property setters can otherwise override the custom field settings.
+    create_custom_fields({"Holiday": [{
+        "fieldname": "apply_to_all_branches",
+        "label": "Apply to All Branches",
+        "fieldtype": "Check",
+        "default": "0",
+        "insert_after": "description",
+        "in_list_view": 1,
+        "columns": 2,
+        "description": "Applies to every branch, including branches added in the future.",
+    }]}, update=True)
+
+    # Property setters also support legacy sites with a standard Branch field.
     field = frappe.get_meta("Holiday", cached=False).get_field("branch")
-    for property_name, value in (("reqd", 1), ("hidden", 0), ("in_list_view", 1), ("columns", 2)):
-        if int(field.get(property_name) or 0) != value:
+    for property_name, value in branch_rules.items():
+        is_expression = property_name.endswith("depends_on")
+        current = field.get(property_name) if is_expression else int(field.get(property_name) or 0)
+        if current != value:
             make_property_setter("Holiday", "branch", property_name, value,
-                                 "Int" if property_name == "columns" else "Check")
+                                 "Data" if is_expression else "Int" if property_name == "columns" else "Check")
     frappe.clear_cache(doctype="Holiday")
     frappe.clear_cache(doctype="Holiday List")
