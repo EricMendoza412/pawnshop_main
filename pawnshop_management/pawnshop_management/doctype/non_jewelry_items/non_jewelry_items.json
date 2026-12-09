@@ -441,7 +441,7 @@
    "fieldname": "subastado_category",
    "fieldtype": "Select",
    "label": "Subastado Category",
-   "options": "-Select-\nDefective\nMinimum\nMaximum"
+   "options": "-Select-\nReject\nDefective\nMinimum\nMaximum"
   },
   {
    "fieldname": "subastado_comment",

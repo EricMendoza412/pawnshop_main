@@ -441,8 +441,12 @@ frappe.ui.form.on('Non Jewelry Items', {
 	},
 
 	subastado_category: function(frm){
-		//if the subastado_category is Maximum and the category is Defective or vice versa, tick the w_audit_finding
-		if ((frm.doc.subastado_category == "Maximum" && frm.doc.category == "Defective") || (frm.doc.subastado_category == "Defective" && frm.doc.category == "Maximum")) {
+		// Flag discrepancies spanning at least two category levels.
+		if (
+			(frm.doc.subastado_category == "Maximum" && frm.doc.category == "Defective") ||
+			(frm.doc.subastado_category == "Defective" && frm.doc.category == "Maximum") ||
+			(frm.doc.subastado_category == "Reject" && ["Minimum", "Maximum"].includes(frm.doc.category))
+		) {
 			frm.set_value('w_audit_finding', 1);
 			frm.refresh_field('w_audit_finding');
 			frappe.msgprint(__('Audit Finding has been ticked due to discrepancy between Subastado Category and Category.'));
