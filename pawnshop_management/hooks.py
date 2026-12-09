@@ -134,6 +134,7 @@ doc_events = {
 	},
 	"Contact": {
 		"validate": "pawnshop_management.pawnshop_management.doc_events.validate_contact",
+		"on_update": "pawnshop_management.pawnshop_management.doc_events.sync_contact_mobile_to_customers",
 	}
 }
 
