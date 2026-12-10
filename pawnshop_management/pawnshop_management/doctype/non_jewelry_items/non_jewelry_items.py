@@ -5,7 +5,7 @@ from pawnshop_management.pawnshop_management.non_jewelry_interest import histori
 # from pydoc import doc
 import frappe
 from frappe.model.document import Document
-from frappe.utils import today
+from frappe.utils import today, getdate
 
 class NonJewelryItems(Document):
 	def validate(self):
@@ -13,6 +13,60 @@ class NonJewelryItems(Document):
 		self.validate_esim_only()
 		self.validate_assistant_appraiser_edit()
 		self.validate_main_appraiser_edit()
+		self.validate_company_used_issuance()
+		self.update_company_issued_flag()
+
+	def update_company_issued_flag(self):
+		previous = self.get_doc_before_save()
+		self.became_company_issued = int(bool(
+			(previous and previous.get("became_company_issued"))
+			or (self.get("workflow_state") or "").strip().lower() == "company used"
+			or (previous and (previous.get("workflow_state") or "").strip().lower() == "company used")
+			or self.get("company_used_history")
+		))
+
+	def validate_company_used_issuance(self):
+		previous = self.get_doc_before_save()
+		is_admin = frappe.session.user == "Administrator"
+		fields = ("name", "issued_to", "branch") if is_admin else ("name", "issued_to", "date_issued", "branch")
+		def history(doc):
+			return [tuple(str(row.get(field) or "") for field in fields)
+				for row in (doc.get("company_used_history") or [])] if doc else []
+
+		if history(self) != history(previous):
+			frappe.throw("Company Used issuance history cannot be edited manually.")
+		if is_admin:
+			for row in self.get("company_used_history") or []:
+				if not row.date_issued:
+					frappe.throw("Date Issued is required.")
+				row.date_issued = getdate(row.date_issued)
+
+		def is_company_used(doc):
+			return bool(doc and (doc.get("workflow_state") or "").strip().lower() == "company used")
+
+		if not is_company_used(self) or is_company_used(previous):
+			return
+
+		details = self.get("_company_used_issuance") or {}
+		if not isinstance(details, dict) or not details:
+			frappe.throw("Please use the Company Used issuance dialog before changing status.")
+		row = {"date_issued": today()}
+		if is_admin and details.get("date_issued"):
+			row["date_issued"] = getdate(details["date_issued"])
+		if details.get("branch_use") in (1, "1", True):
+			if not self.current_location:
+				frappe.throw("Current Location is required for branch use.")
+			row["branch"] = self.current_location
+		else:
+			user = details.get("issued_to")
+			if not user or not frappe.db.exists("User", user):
+				frappe.throw("Please select a valid User for this issuance.")
+			head_office = "Garcia's Pawnshop - Head Office"
+			if not frappe.db.exists("Branch", head_office):
+				frappe.throw("Branch Garcia's Pawnshop - Head Office must exist before issuing to a User.")
+			row["issued_to"] = user
+			self.current_location = head_office
+		self.append("company_used_history", row)
 
 	def validate_main_appraiser_edit(self):
 		if frappe.session.user == "Administrator":

@@ -1,0 +1,39 @@
+{
+ "doctype": "DocType",
+ "name": "Company Used Issuance",
+ "module": "Pawnshop Management",
+ "istable": 1,
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "issued_to",
+  "date_issued",
+  "branch"
+ ],
+ "fields": [
+  {
+   "fieldname": "issued_to",
+   "label": "Issued to",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "read_only": 1,
+   "options": "User"
+  },
+  {
+   "fieldname": "date_issued",
+   "label": "Date Issued",
+   "fieldtype": "Date",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "branch",
+   "label": "Branch",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "read_only": 1,
+   "options": "Branch"
+  }
+ ],
+ "permissions": []
+}

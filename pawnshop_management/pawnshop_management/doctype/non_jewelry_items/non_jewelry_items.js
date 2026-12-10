@@ -129,9 +129,57 @@ function cleanup_reserved_buyers(frm) {
 	});
 }
 
+function is_company_used_state(state) {
+	return (state || '').trim().toLowerCase() === 'company used';
+}
+
+function get_company_used_details(frm) {
+	return new Promise((resolve, reject) => {
+		let submitted = false;
+		const dialog = new frappe.ui.Dialog({
+			title: __('Company Used Issuance'),
+			fields: [
+				{
+					fieldname: 'branch_use', fieldtype: 'Check', label: __('Branch use?'),
+					onchange() {
+						const branch_use = !!dialog.get_value('branch_use');
+						if (branch_use) dialog.set_value('issued_to', '');
+						dialog.set_df_property('issued_to', 'hidden', branch_use);
+						dialog.set_df_property('issued_to', 'reqd', !branch_use);
+						dialog.set_df_property('branch', 'hidden', !branch_use);
+					}
+				},
+				{fieldname: 'issued_to', fieldtype: 'Link', options: 'User', label: __('Issued to'), reqd: 1},
+				{fieldname: 'branch', fieldtype: 'Link', options: 'Branch', label: __('Branch'), read_only: 1, hidden: 1, default: frm.doc.current_location},
+				{fieldname: 'date_issued', fieldtype: 'Date', label: __('Date Issued'), read_only: frappe.session.user === 'Administrator' ? 0 : 1, reqd: 1, default: frappe.datetime.get_today()}
+			],
+			primary_action_label: __('Issue'),
+			primary_action(values) {
+				if (values.branch_use && !frm.doc.current_location) {
+					frappe.msgprint(__('Current Location is required for branch use.'));
+					return;
+				}
+				submitted = true;
+				dialog.hide();
+				resolve({branch_use: values.branch_use ? 1 : 0, issued_to: values.branch_use ? null : values.issued_to, date_issued: values.date_issued});
+			}
+		});
+		dialog.onhide = () => {
+			if (!submitted) reject(new Error('Company Used issuance cancelled.'));
+		};
+		dialog.show();
+	});
+}
+
 frappe.ui.form.on('Non Jewelry Items', {
 
-	before_workflow_action: function(frm) {
+	before_workflow_action: async function(frm) {
+		delete frm.doc._company_used_issuance;
+		const transitions = await frappe.xcall('frappe.model.workflow.get_transitions', {doc: frm.doc});
+		const transition = transitions.filter(row => row.action === frm.selected_workflow_action).pop();
+		if (transition && is_company_used_state(transition.next_state) && !is_company_used_state(frm.doc.workflow_state)) {
+			frm.doc._company_used_issuance = await get_company_used_details(frm);
+		}
 		if (frm.selected_workflow_action === 'Reserve') {
 			return get_reserve_details(frm).then(values => {
 				frm._pending_reservation = values;
@@ -213,6 +261,9 @@ frappe.ui.form.on('Non Jewelry Items', {
 	},
 
 	refresh: function(frm){
+		const can_edit_issue_date = frappe.session.user === 'Administrator';
+		frm.set_df_property('company_used_history', 'read_only', can_edit_issue_date ? 0 : 1);
+		frm.fields_dict.company_used_history.grid.update_docfield_property('date_issued', 'read_only', can_edit_issue_date ? 0 : 1);
 		frm.set_df_property('main_appraiser', 'read_only', frappe.session.user === 'Administrator' ? 0 : 1);
 		update_battery_health_fields(frm);
 		update_esim_only_controls(frm);

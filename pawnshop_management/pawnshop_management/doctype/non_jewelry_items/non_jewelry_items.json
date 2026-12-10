@@ -53,6 +53,9 @@
   "assistant_appraiser_name",
   "reserved_buyers_section",
   "reserved_buyers",
+  "company_used_section",
+  "became_company_issued",
+  "company_used_history",
   "subastado_section",
   "current_location",
   "person_accountable",
@@ -460,6 +463,28 @@
    "fieldtype": "Percent",
    "label": "BH% in Device Settings",
    "precision": "0"
+  },
+  {
+   "fieldname": "company_used_section",
+   "fieldtype": "Section Break",
+   "label": "Company Used"
+  },
+  {
+   "fieldname": "became_company_issued",
+   "fieldtype": "Check",
+   "label": "Became company issued",
+   "default": "0",
+   "read_only": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "company_used_history",
+   "fieldtype": "Table",
+   "label": "Issuance History",
+   "options": "Company Used Issuance",
+   "read_only": 1,
+   "cannot_add_rows": 1,
+   "cannot_delete_rows": 1
   }
  ],
  "index_web_pages_for_search": 1,
