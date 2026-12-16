@@ -21,6 +21,12 @@
  "report_type": "Script Report",
  "roles": [
   {
+   "role": "Auditor"
+  },
+  {
+   "role": "Operations Manager"
+  },
+  {
    "role": "Appraiser"
   },
   {

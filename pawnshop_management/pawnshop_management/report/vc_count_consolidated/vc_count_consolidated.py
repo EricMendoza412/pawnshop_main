@@ -19,7 +19,8 @@ BRANCH_CODES = {
 def execute(filters=None):
 	filters = frappe._dict(filters or {})
 	branch = normalize_branch(filters.get("branch")) or get_branch_from_ip()
-	require_vault_custodian_access(filters, branch)
+	if not {"Auditor", "Operations Manager"}.intersection(frappe.get_roles(frappe.session.user)):
+		require_vault_custodian_access(filters, branch)
 	report_date = filters.get("date")
 
 	inventory_count = get_inventory_count(branch, report_date)

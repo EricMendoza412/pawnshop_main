@@ -18,7 +18,6 @@ frappe.ui.form.on('Cash Position Report', {
 		frm.toggle_enable(
 			[
 				'date', 
-				'branch', 
 				'beginning_balance', 
 				'provisional_receipts', 
 				'jewelry_a', 
@@ -29,6 +28,9 @@ frappe.ui.form.on('Cash Position Report', {
 				'bank_transfer'
 			],
 			 is_allowed);
+		frm.toggle_enable('branch', frm.doc.docstatus === 0 && (
+			is_allowed || frappe.user_roles.some(role => ['Auditor', 'Operations Manager'].includes(role))
+		));
 		if (frm.doc.docstatus === 0 && frm.doc.branch && frm.doc.date) {
 			if (!frm.__cpr_load) {
 				return load_cash_position_report(frm, !frm.is_new());
@@ -46,6 +48,9 @@ frappe.ui.form.on('Cash Position Report', {
 	},
 
 	validate: async function(frm){
+		if (!frm.doc.branch) {
+			frappe.throw(__('Please select a Branch before saving the Cash Position Report.'));
+		}
 		if (frm.__cpr_load || frm.__cpr_load_failed) {
 			frappe.throw(__('Wait for the report to finish loading successfully before saving.'));
 		}
@@ -264,7 +269,10 @@ function load_cash_position_report(frm, fundOnly = false) {
 				if (frm.doc !== state.doc || frm.doc.docstatus !== 0) return;
 				const key = cpr_load_key(frm, state.fundOnly);
 				const snapshot = { branch: frm.doc.branch, date: frm.doc.date };
-				if (!snapshot.branch || !snapshot.date) {
+				// Authorized users can select a branch after opening the form.
+				// Keep saving disabled until that selection has loaded its data.
+				if (!snapshot.branch) return;
+				if (!snapshot.date) {
 					throw new Error('Missing branch or date');
 				}
 				const requests = state.fundOnly ? [get_ps_fund_transfers(snapshot)] : [
@@ -336,7 +344,7 @@ function block_cash_position_report_creation(frm, message) {
 
 	const dialog = frappe.msgprint({
 		title: __('CPR creation restricted'),
-		message: __(message || 'Only the assigned Pawnshop Cashier can create a Cash Position Report.'),
+		message: __(message || 'Only the assigned Pawnshop Cashier, an Auditor, or an Operations Manager can create a Cash Position Report.'),
 		indicator: 'red'
 	});
 

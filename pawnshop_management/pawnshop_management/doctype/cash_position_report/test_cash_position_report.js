@@ -22,7 +22,7 @@ function harness(overrides = {}) {
 			ui: { form: { on(doctype, handlers) { events = handlers; } } },
 			dom: { freeze(message) { overlays.push(message); }, unfreeze() { overlays.push('unfreeze'); } },
 			msgprint(message) { messages.push(message); return {}; },
-			user_roles: [], datetime: { now_datetime: () => '2026-10-02 09:00:00' }, show_alert() {},
+			user_roles: overrides.roles || [], datetime: { now_datetime: () => '2026-10-02 09:00:00' }, show_alert() {},
 			throw(message) { throw new Error(message); },
 			call(method, args) {
 				if (typeof method === 'object') { args = method.args; method = method.method; }
@@ -48,7 +48,10 @@ function harness(overrides = {}) {
 		doc: { name: 'new-cpr', docstatus: 0, branch: 'TEST', date: '2026-10-02', one_thousand_php_bills: 2000 },
 		is_new: () => overrides.isNew !== false,
 		disable_save() { this.saveEnabled = false; }, enable_save() { this.saveEnabled = true; },
-		refresh_field() {}, toggle_enable() {},
+		fieldEnabled: {},
+		refresh_field() {}, toggle_enable(fields, enabled) {
+			for (const field of Array.isArray(fields) ? fields : [fields]) this.fieldEnabled[field] = enabled;
+		},
 		add_custom_button(label, action) { buttons.set(label, action); },
 		remove_custom_button(label) { buttons.delete(label); },
 		async set_value(field, value) {
@@ -67,6 +70,47 @@ function harness(overrides = {}) {
 function receipt(mode, total, gcash, bank) {
 	return { mode_of_payment: mode, total, gcash_amount_payment: gcash, bank_payment: bank };
 }
+
+test('branch editing is available to each exempt role on drafts only', async () => {
+	for (const role of ['Auditor', 'Operations Manager', 'Administrator', 'Pawnshop Cashier', 'System Manager']) {
+		const h = harness({ roles: [role] });
+		await h.events.refresh(h.frm);
+		assert.equal(h.frm.fieldEnabled.branch, ['Auditor', 'Operations Manager', 'Administrator'].includes(role));
+		assert.equal(h.frm.fieldEnabled.date, role === 'Administrator');
+		assert.equal(h.frm.fieldEnabled.beginning_balance, role === 'Administrator');
+		h.frm.doc.docstatus = 1;
+		await h.events.refresh(h.frm);
+		assert.equal(h.frm.fieldEnabled.branch, false);
+	}
+});
+
+test('authorized users can select a branch manually before loading and saving', async () => {
+	for (const role of ['Auditor', 'Operations Manager']) {
+		const h = harness({ roles: [role], call: method => method.endsWith('get_cash_position_report_create_access')
+			? { message: { allowed: true, branch: null } } : h.defaultCall(method) });
+		h.frm.doc.branch = '';
+		await h.events.onload(h.frm);
+		await h.events.refresh(h.frm);
+		assert.equal(h.frm.fieldEnabled.branch, true);
+		assert.equal(h.requests.length, 1);
+		assert.equal(h.messages.length, 0);
+		assert.equal(h.buttons.size, 0);
+		assert.equal(h.frm.saveEnabled, false);
+		assert.deepEqual(h.overlays, ['Loading data', 'unfreeze']);
+		await assert.rejects(h.events.validate(h.frm), /Please select a Branch/);
+		await h.frm.set_value('branch', 'TEST');
+		assert.equal(h.frm.saveEnabled, true);
+		assert.equal(h.frm.doc.beginning_balance, 2000);
+		assert.equal(h.frm.doc.naming_series, 'No-20-.######');
+		assert.ok(h.requests.some(r => r.args && r.args.branch === 'TEST' && r.method.endsWith('get_latest_cpr')));
+		await h.frm.set_value('branch', '');
+		assert.equal(h.frm.saveEnabled, false);
+		assert.equal(h.messages.length, 0);
+		await assert.rejects(h.events.validate(h.frm), /Please select a Branch/);
+		await h.frm.set_value('branch', 'TEST');
+		assert.equal(h.frm.saveEnabled, true);
+	}
+});
 
 test('payment modes count only the intended full or split amounts', async () => {
 	const h = harness({ list: () => [

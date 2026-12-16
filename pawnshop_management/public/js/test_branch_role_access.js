@@ -3,22 +3,24 @@ const {test} = require('node:test');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
-function navigate(access, route) {
-	const items = ['Foreign Exchange', 'Remittance', 'Fund Transfer', 'New FX Selling'].map(label => ({
+function navigate(access, route, roles = [], branchAccess = {}) {
+	const items = ['Foreign Exchange', 'Remittance', 'Fund Transfer', 'New FX Selling', 'VC Count Report', 'VC Turnover Lists (J, NJ, SB)'].map(label => ({
 		innerText: label, dataset: {}, style: {},
 		closest() { return this; },
+		getAttribute() { return ''; },
 	}));
 	const redirects = [];
 	let ready;
 	const context = {
 		frappe: {
+			user_roles: roles,
 			session: {user: 'test@example.com'},
 			ready(callback) { ready = callback; },
 			router: {on() {}},
 			get_route: () => ['workspace', route],
 			set_route: (...args) => redirects.push(args),
 			call({method, callback}) {
-				callback({message: method.endsWith('get_fund_transfer_access') ? access : {}});
+				callback({message: method.endsWith('get_fund_transfer_access') ? access : branchAccess});
 			},
 		},
 		document: {documentElement: {}, querySelectorAll: selector => selector.startsWith('[data-') ? [] : items},
@@ -38,6 +40,20 @@ test('auditor can navigate to Foreign Exchange by label or slug without cashier 
 		assert.equal(result.hidden('Remittance'), true);
 		assert.equal(result.redirects.length, 0);
 	}
+});
+
+test('manager roles can reach VC Count with a restricted branch profile without opening other VC reports', () => {
+	const branchAccess = { matches_branch_filter_role_profile: true, 'Vault Custodian': false };
+	for (const role of ['Auditor', 'Operations Manager']) {
+		for (const route of ['VC Count Consolidated', 'vc-count-consolidated']) {
+			const result = navigate({}, route, [role], branchAccess);
+			assert.equal(result.hidden('VC Count Report'), false);
+			assert.equal(result.hidden('VC Turnover Lists (J, NJ, SB)'), true);
+			assert.equal(result.redirects.length, 0);
+		}
+		assert.ok(navigate({}, 'VC Turnover List', [role], branchAccess).redirects.length > 0);
+	}
+	assert.ok(navigate({}, 'VC Count Consolidated', ['Appraiser'], branchAccess).redirects.length > 0);
 });
 
 test('unrelated users remain hidden and are redirected', () => {

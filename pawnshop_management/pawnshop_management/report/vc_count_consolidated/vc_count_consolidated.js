@@ -27,7 +27,7 @@ let month = String(date.getMonth() + 1).padStart(2, "0");
 let year = date.getFullYear();
 let currentDate = `${year}-${month}-${day}`;
 
-let is_allowed = frappe.user_roles.includes("Auditor") || frappe.user_roles.includes("Administrator");
+let is_allowed = ["Auditor", "Operations Manager", "Administrator"].some(role => frappe.user_roles.includes(role));
 
 if (is_allowed) {
 	frappe.query_reports["VC Count Consolidated"] = {

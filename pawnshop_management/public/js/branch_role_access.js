@@ -61,6 +61,10 @@
 		return values.some(value => text === value || text.includes(value));
 	}
 
+	function canViewVCCountReport() {
+		return (frappe.user_roles || []).some(role => ["Auditor", "Operations Manager"].includes(role));
+	}
+
 	function hideClosestNavigationItem(element) {
 		const container = element.closest(".ce-block, .shortcut-widget-box, .widget, .link-item, .desk-sidebar-item, a");
 		if (container) {
@@ -71,6 +75,7 @@
 
 	function routeMatches(href) {
 		return VC_ROUTES.some(route => {
+			if (route === "VC Count Consolidated" && canViewVCCountReport()) return false;
 			const slug = route.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 			return href.includes(encodeURIComponent(route)) || href.includes(route) || href.includes(slug);
 		});
@@ -88,7 +93,8 @@
 
 		document.querySelectorAll("a, .widget, .shortcut-widget-box, .ce-block, .link-item").forEach(element => {
 			const href = element.getAttribute && (element.getAttribute("href") || "");
-			if (routeMatches(href) || textMatches(element, VC_LABELS)) {
+			const restrictedLabels = canViewVCCountReport() ? VC_LABELS.filter(label => label !== "VC Count Report") : VC_LABELS;
+			if (routeMatches(href) || textMatches(element, restrictedLabels)) {
 				hideClosestNavigationItem(element);
 			}
 		});

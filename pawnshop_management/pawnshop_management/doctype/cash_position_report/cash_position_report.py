@@ -3,7 +3,7 @@
 
 import frappe
 from frappe import _
-from frappe.utils import flt
+from frappe.utils import escape_html, flt, get_link_to_form
 from frappe.model.document import Document
 from frappe.utils import today
 from pawnshop_management.pawnshop_management.report.vc_report.vc_report import get_vc_report_data
@@ -11,7 +11,7 @@ from pawnshop_management.operations_access_control.access_control import get_bra
 
 
 CPR_CREATE_RESTRICTED_MESSAGE = _(
-	"Only the Pawnshop Cashier currently assigned to this branch can create a Cash Position Report."
+	"Only the assigned Pawnshop Cashier, an Auditor, or an Operations Manager can create a Cash Position Report."
 )
 CPR_BRANCH_NOT_FOUND_MESSAGE = _(
 	"Unable to determine the branch for this workstation. Please contact IT."
@@ -384,6 +384,9 @@ def _get_cash_position_report_create_access(branch=None, user=None):
 	if user == "Administrator":
 		return {"allowed": True, "branch": branch, "message": None}
 
+	if {"Auditor", "Operations Manager"}.intersection(frappe.get_roles(user)):
+		return {"allowed": True, "branch": branch, "message": None}
+
 	if not branch:
 		return {"allowed": False, "branch": None, "message": CPR_BRANCH_NOT_FOUND_MESSAGE}
 
@@ -414,6 +417,8 @@ class CashPositionReport(Document):
 			frappe.throw(access["message"], frappe.PermissionError)
 
 	def validate(self):
+		if not self.branch:
+			frappe.throw(_("Please select a Branch before saving the Cash Position Report."))
 		self.validate_pawnshop_fund_transfer_totals()
 
 	def validate_pawnshop_fund_transfer_totals(self):
@@ -429,6 +434,30 @@ class CashPositionReport(Document):
 					frappe.format_value(totals.cash_from_vault, {"fieldtype": "Currency", "options": "PHP"}),
 					frappe.format_value(totals.cash_to_vault, {"fieldtype": "Currency", "options": "PHP"}),
 				)
+			)
+
+	def before_submit(self):
+		# Hold this branch lock until the submission transaction commits or rolls
+		# back, including when no CPR exists yet for the requested date.
+		frappe.db.sql("select name from `tabBranch` where name=%s for update", (self.branch,))
+		# A locking read sees submissions committed while waiting for the branch
+		# lock, even if this transaction already established a read snapshot.
+		existing = frappe.db.sql(
+			"""
+			select name from `tabCash Position Report`
+			where branch=%s and date=%s and docstatus=1 and name != %s
+			limit 1 for update
+			""",
+			(self.branch, self.date, self.name),
+		)
+		if existing:
+			frappe.throw(
+				_("Cash Position Report {0} is already submitted for branch {1} on {2}.").format(
+					get_link_to_form("Cash Position Report", existing[0][0]),
+					escape_html(self.branch),
+					escape_html(str(self.date)),
+				),
+				title=_("CPR submission restricted"),
 			)
 
 	def on_submit(self):
