@@ -151,32 +151,26 @@ def execute(filters=None):
 						description += "One " + doc.type + ", " + doc.karat_category + ", " + doc.karat + ", " + str(doc.total_weight) + ", " + doc.color + colorMulti + densi + comments + colorMulti + addForStone + "; "
 		data_active[i]['description'] = description
 
-		# # remove the first 2 characters from pawn_ticket
-		# if data_active[i]['pawn_ticket']:
-		# 	data_active[i]['pawn_ticket'] = data_active[i]['pawn_ticket'][2:]
-
-	# after your loop where pawn_ticket values are shortened and description is built
 	if pt_type == "Pawn Ticket Non Jewelry":
-		data = sorted(data_active, key=nj_numeric_key)
+		data = sorted(data_active, key=inventory_numeric_key)
 	else:
-		data = sorted(data_active, key=middle_numeric_key)
+		data = sorted(data_active, key=jewelry_inventory_key)
 	return columns, data
 
-def middle_numeric_key(val):
-    parts = val['pawn_ticket'].split('-')
-    if len(parts) >= 2:
-        # take the middle part and remove all non-digits
-        middle = re.sub(r'\D', '', parts[1])
-        return int(middle) if middle else 0
-    return 0
+def jewelry_inventory_key(val):
+	"""Sort non-J inventory suffixes first, then numerically within each group."""
+	tracking_no = (val.get('inventory_tracking_no') or '').strip()
+	suffix = re.search(r'[A-Za-z]+$', tracking_no)
+	is_j = bool(suffix and suffix.group().upper() == 'J')
+	return is_j, inventory_numeric_key(val)
 
-def nj_numeric_key(val):
-    parts = val['inventory_tracking_no'].split('-')
-    if len(parts) >= 2:
-        # take the middle part and remove all non-digits
-        middle = re.sub(r'\D', '', parts[1])
-        return int(middle) if middle else 0
-    return 0
+def inventory_numeric_key(val):
+	parts = (val.get('inventory_tracking_no') or '').split('-')
+	if len(parts) >= 2:
+		# Take the numeric portion after the branch prefix.
+		middle = re.sub(r'\D', '', parts[1])
+		return int(middle) if middle else 0
+	return 0
 
 def get_columns(pt_type=None):
 	if pt_type == "Agreement to Sell":
