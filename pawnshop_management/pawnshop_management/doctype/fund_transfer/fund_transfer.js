@@ -28,6 +28,9 @@ frappe.ui.form.on("Fund Transfer", {
 	},
 
 	refresh(frm) {
+		if (frm.doc.docstatus === 1) {
+			frm.set_intro(__("If transfer details were entered incorrectly, Operations must file both an IT Edit Request and an Incident Report immediately for IT to correct the entry by midday. Do not use Approve Discrepancy to correct an entry."), "blue");
+		}
 		set_transfer_definition_read_only(frm);
 		set_transfer_type_options(frm);
 		configure_linked_fx_lifecycle_actions(frm);

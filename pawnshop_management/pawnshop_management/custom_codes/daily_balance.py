@@ -1,5 +1,7 @@
 import frappe
 
+from pawnshop_management.operations_access_control.branch_review import require_manager_report_branch
+
 @frappe.whitelist()
 def get_all_additional_pawn(date):
 
@@ -24,6 +26,7 @@ def get_all_additional_pawn(date):
 
 @frappe.whitelist()
 def get_all_PR_total(date, branch):
+    require_manager_report_branch(branch)
 
     total_pr = frappe.db.get_all('Provisional Receipt', filters={
                 "branch": branch,
@@ -37,6 +40,7 @@ def get_all_PR_total(date, branch):
 
 @frappe.whitelist()
 def get_all_ATS_total(date, branch):
+    require_manager_report_branch(branch)
 
     total_ats = frappe.db.get_all('Agreement to Sell', filters={
                 "branch": branch,
@@ -51,6 +55,7 @@ def get_all_ATS_total(date, branch):
 
 @frappe.whitelist()
 def get_all_AR_total(date, branch):
+    require_manager_report_branch(branch)
 
     total_ar = frappe.db.get_all('Acknowledgement Receipt', filters={
                 "branch": branch,

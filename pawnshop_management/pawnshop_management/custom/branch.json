@@ -1,6 +1,28 @@
 {
  "custom_fields": [
   {
+   "dt": "Branch",
+   "fieldname": "operations_manager",
+   "fieldtype": "Link",
+   "insert_after": "vault_custodian",
+   "label": "Operations Manager",
+   "name": "Branch-operations_manager",
+   "no_copy": 1,
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "dt": "Branch",
+   "fieldname": "supervisor",
+   "fieldtype": "Link",
+   "insert_after": "operations_manager",
+   "label": "Supervisor",
+   "name": "Branch-supervisor",
+   "no_copy": 1,
+   "options": "User",
+   "read_only": 1
+  },
+  {
    "_assign": null,
    "_comments": null,
    "_liked_by": null,
@@ -92,7 +114,7 @@
    "in_list_view": 0,
    "in_preview": 0,
    "in_standard_filter": 0,
-   "insert_after": "vault_custodian",
+   "insert_after": "supervisor",
    "label": "Contact Information",
    "length": 0,
    "mandatory_depends_on": null,

@@ -11,6 +11,7 @@ from frappe.model.naming import make_autoname
 from frappe.utils import escape_html, flt, getdate, now_datetime, today
 
 from pawnshop_management.operations_access_control.access_control import is_system_manager
+from pawnshop_management.operations_access_control.branch_review import PENDING_REVIEW, can_approve_discrepancy
 from pawnshop_management.pawnshop_management.doctype.fund_transfer.fund_transfer import (
 	_lock_branch,
 	create_cash_position_adjustment,
@@ -27,6 +28,12 @@ READ_PERMISSION_TYPES = {"read", "report", "print", "email", "export"}
 
 class VaultCashPosition(Document):
 	def before_print(self, settings=None):
+		# Print requests may contain a client-supplied document. Verify the saved state.
+		stored = self.name and frappe.db.get_value(
+			"Vault Cash Position", self.name, ["docstatus", "reconciliation_status"], as_dict=True
+		)
+		if not stored or stored.docstatus != 1 or stored.reconciliation_status not in ("Balanced", "Reconciled"):
+			frappe.throw(_("Printing is available after submission and approval of any discrepancies."), frappe.PermissionError)
 		# Existing records may predate the hidden currency field. Set it in memory so
 		# standard print formatting always renders the USD summary with a dollar sign.
 		self.usd_currency = "USD"
@@ -105,7 +112,12 @@ class VaultCashPosition(Document):
 				update_modified=False,
 			)
 		else:
-			self.db_set("reconciliation_status", "Pending Accounting Review", update_modified=False)
+			self.db_set("reconciliation_status", PENDING_REVIEW, update_modified=False)
+			if abs(flt(self.php_variance)) >= 50 or abs(flt(self.usd_variance)) >= 1:
+				frappe.msgprint(
+					_("Please file an Incident Report for this shortage or overage and inform your immediate superior."),
+					title=_("Incident Report Required"), indicator="orange",
+				)
 
 	def before_cancel(self):
 		_lock_branch(self.branch)
@@ -152,19 +164,18 @@ def _print_signature_line(printed_name=""):
 
 @frappe.whitelist()
 def approve_reconciliation(name, comments=None):
-	if not _is_accounting_analyst(frappe.session.user):
-		frappe.throw(_("Only an Accounting Analyst can approve cash-position variances."), frappe.PermissionError)
-
 	doc = frappe.get_doc("Vault Cash Position", name)
-	if doc.docstatus != 1 or doc.reconciliation_status != "Pending Accounting Review":
-		frappe.throw(_("This Vault Cash Position is not pending Accounting review."))
-
+	doc.check_permission("read")
 	_lock_branch(doc.branch)
-	# Reload the locked position: another reviewer may have reconciled it while
-	# this request waited for the branch lock.
+	# Check both the submitted position and current assignment after taking the lock.
 	doc = frappe.get_doc("Vault Cash Position", name, for_update=True)
-	if doc.docstatus != 1 or doc.reconciliation_status != "Pending Accounting Review":
-		frappe.throw(_("This Vault Cash Position is not pending Accounting review."))
+	if doc.docstatus != 1 or doc.reconciliation_status != PENDING_REVIEW:
+		frappe.throw(_("This Vault Cash Position is no longer pending review."))
+	if not can_approve_discrepancy(doc, for_update=True):
+		frappe.throw(_("You cannot approve your own submission or a discrepancy outside your assignment."), frappe.PermissionError)
+	if not isinstance(comments, str) or not comments.strip():
+		frappe.throw(_("Enter comments explaining your approval."))
+	comments = comments.strip()
 	php_adjustment = create_cash_position_adjustment(doc, "PHP", doc.php_variance)
 	usd_adjustment = create_cash_position_adjustment(doc, "USD", doc.usd_variance)
 	php_balance = get_latest_civ_balance(doc.branch, "PHP", lock=False)
@@ -191,11 +202,7 @@ def approve_reconciliation(name, comments=None):
 def get_action_context(name):
 	doc = frappe.get_doc("Vault Cash Position", name)
 	doc.check_permission("read")
-	return {
-		"can_reconcile": _is_accounting_analyst(frappe.session.user)
-		and doc.docstatus == 1
-		and doc.reconciliation_status == "Pending Accounting Review"
-	}
+	return {"can_reconcile": can_approve_discrepancy(doc)}
 
 
 def get_permission_query_conditions(user=None):
@@ -203,10 +210,13 @@ def get_permission_query_conditions(user=None):
 	if is_system_manager(user) or _has_read_all_role(user):
 		return None
 	escaped_user = frappe.db.escape(user)
+	condition = f"`tabBranch`.`vault_custodian`={escaped_user}"
+	if "Supervisor" in frappe.get_roles(user):
+		condition += f" or `tabBranch`.`supervisor`={escaped_user}"
 	return (
 		"exists (select `tabBranch`.`name` from `tabBranch` "
 		"where `tabBranch`.`name`=`tabVault Cash Position`.`branch` "
-		f"and `tabBranch`.`vault_custodian`={escaped_user})"
+		f"and ({condition}))"
 	)
 
 
@@ -223,7 +233,10 @@ def has_permission(doc, ptype=None, user=None):
 	if permission_type == "create":
 		return bool(frappe.db.exists("Branch", {"vault_custodian": user}))
 	if permission_type in READ_PERMISSION_TYPES:
-		return is_custodian
+		return is_custodian or (
+			"Supervisor" in frappe.get_roles(user)
+			and frappe.db.get_value("Branch", doc.branch, "supervisor") == user
+		)
 	if permission_type == "write":
 		return is_custodian and (doc.docstatus == 0 or _is_draft_submission(doc))
 	if permission_type == "submit":
@@ -359,10 +372,6 @@ def _latest_transfer_snapshot(branch, currency):
 	# A currency may not have a Fund Transfer after its cutover opening position.
 	# Use the same opening-position fallback as Fund Transfer's canonical CIV lookup.
 	return None, get_latest_civ_balance(branch, currency, lock=False)
-
-
-def _is_accounting_analyst(user):
-	return user == "Administrator" or "Accounting Analyst" in frappe.get_roles(user)
 
 
 def _has_read_all_role(user):

@@ -3,13 +3,16 @@
 
 frappe.ui.form.on('Cash Position Report', {
 	onload(frm) {
+		frm.__cpr_create_access_checked = false;
+		frm.__cpr_create_access_blocked = false;
+		frm.__cpr_branches = null;
 		// store a per-session timestamp (not saved to DB)
 		frm._loaded_at = frappe.datetime.now_datetime(); // "YYYY-MM-DD HH:mm:ss"
 		// Optional: show user when the check will anchor from
 		frappe.show_alert({message: `Loaded at: ${frm._loaded_at}`, indicator: 'blue'});
 
-		if (frm.is_new()) {
-			return load_cash_position_report(frm);
+		if (frm.is_new() || (frm.doc.docstatus === 0 && frappe.user_roles.includes('Operations Manager'))) {
+			return load_cash_position_report(frm, !frm.is_new());
 		}
   	},
 
@@ -215,7 +218,7 @@ frappe.ui.form.on('Cash Position Report', {
 });
 
 async function check_cash_position_report_create_access(frm) {
-	if (!frm.is_new() || frm.__cpr_create_access_checked) return true;
+	if (frm.__cpr_create_access_checked || (!frm.is_new() && !frappe.user_roles.includes('Operations Manager'))) return true;
 	const response = await frappe.call({
 		method: 'pawnshop_management.pawnshop_management.doctype.cash_position_report.cash_position_report.get_cash_position_report_create_access',
 		args: { branch: frm.doc.branch }
@@ -224,6 +227,10 @@ async function check_cash_position_report_create_access(frm) {
 	if (!access.allowed) {
 		block_cash_position_report_creation(frm, access.message);
 		return false;
+	}
+	frm.__cpr_branches = access.branches || null;
+	if (frm.__cpr_branches) {
+		frm.set_query('branch', () => ({ filters: { name: ['in', frm.__cpr_branches] } }));
 	}
 	frm.__cpr_create_access_checked = true;
 	if (access.branch && access.branch !== frm.doc.branch) {
@@ -272,6 +279,10 @@ function load_cash_position_report(frm, fundOnly = false) {
 				// Authorized users can select a branch after opening the form.
 				// Keep saving disabled until that selection has loaded its data.
 				if (!snapshot.branch) return;
+				if (frm.__cpr_branches && !frm.__cpr_branches.includes(snapshot.branch)) {
+					frappe.msgprint(__('Select a branch assigned to you.'));
+					return;
+				}
 				if (!snapshot.date) {
 					throw new Error('Missing branch or date');
 				}
@@ -556,5 +567,8 @@ async function select_naming_series(frm) { //Select naming series with regards t
 		await frm.set_value('naming_series', "No.9-.######")
 	} else if (frm.doc.branch == "TEST") {
 		await frm.set_value('naming_series', "No-20-.######")
+	} else if (frm.is_new() && frm.doc.naming_series) {
+		// Switching branches must never carry over the previous branch's number.
+		await frm.set_value('naming_series', '');
 	}
 }

@@ -72,6 +72,27 @@ test('submitted report is not recalculated', async () => {
  assert.equal(frm.doc.php_variance, 123);
 });
 
+test('pending discrepancies hide print and only authorized users get the approval dialog', async () => {
+ for (const [status, allowed] of [['Pending Review', true], ['Pending Review', false], ['Balanced', false], ['Reconciled', false]]) {
+  const {context:c, frm, events} = harness();
+  Object.assign(frm.doc, {docstatus: 1, reconciliation_status: status, name: 'VCP-TEST'});
+  let removed = false, button, dialog;
+  frm.toolbar = {print_icon: {remove() {removed = true;}}};
+  frm.add_custom_button = (label, action) => {button = {label, action};};
+  c.frappe.call = ({callback}) => callback({message: {can_reconcile: allowed}});
+  c.frappe.prompt = (fields, submit, title) => {dialog = {fields, title};};
+  await events['Vault Cash Position'].refresh(frm);
+  assert.equal(removed, status === 'Pending Review');
+  assert.equal(Boolean(button), allowed);
+  if (allowed) {
+   assert.equal(button.label, 'Approve Discrepancy');
+   button.action();
+   assert.equal(dialog.title, 'Approve Cash Discrepancy');
+   assert.equal(dialog.fields[0].reqd, 1);
+  }
+ }
+});
+
 test('post-save refresh preserves clean saved Draft and Submit eligibility', async () => {
  const {context:c, frm, events} = harness();
  await c.load_balance_preview(frm);

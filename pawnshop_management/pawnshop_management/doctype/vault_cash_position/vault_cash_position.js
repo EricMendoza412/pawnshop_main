@@ -24,6 +24,12 @@ frappe.ui.form.on("Vault Cash Position", {
 	},
 
 	async refresh(frm) {
+		if (frm.doc.docstatus !== 1 || !["Balanced", "Reconciled"].includes(frm.doc.reconciliation_status)) {
+			frm.toolbar?.print_icon?.remove();
+			frm.page?.menu.find(".menu-item-label").filter(function() {
+				return this.textContent.trim() === __("Print");
+			}).closest("li").remove();
+		}
 		reset_creation_context(frm);
 		frm.set_df_property("branch", "read_only", !frm.is_new() || Boolean(frm.doc.amended_from) || frappe.session.user !== "Administrator");
 		if (frm.is_new()) {
@@ -32,12 +38,14 @@ frappe.ui.form.on("Vault Cash Position", {
 			seed_rows(frm, "usd_denominations", USD_DENOMINATIONS, "USD");
 		}
 		if (frm.doc.docstatus === 0) return load_balance_preview(frm);
-		frappe.call({
-			method: "pawnshop_management.pawnshop_management.doctype.vault_cash_position.vault_cash_position.get_action_context",
+		if (frm.doc.docstatus !== 1 || frm.doc.reconciliation_status !== "Pending Review") return;
+		const doc = frm.doc;
+		return frappe.call({
+			method: VCP_METHOD + "get_action_context",
 			args: { name: frm.doc.name },
 			callback(r) {
-				if ((r.message || {}).can_reconcile) {
-					frm.add_custom_button(__("Approve Reconciliation"), () => approve_reconciliation(frm));
+				if (frm.doc === doc && (r.message || {}).can_reconcile) {
+					frm.add_custom_button(__("Approve Discrepancy"), () => approve_reconciliation(frm));
 				}
 			},
 		});
@@ -201,7 +209,7 @@ function confirm_variances(frm) {
 	});
 	if (!lines.length) return Promise.resolve();
 	return new Promise((resolve, reject) => {
-		frappe.confirm(lines.join("<br>") + "<br><br>" + __("Submit this discrepancy for Accounting review?"), resolve,
+		frappe.confirm(lines.join("<br>") + "<br><br>" + __("Submit this discrepancy for review?"), resolve,
 			() => { frappe.validated = false; reject(new Error("Submission cancelled")); });
 	});
 }
@@ -219,7 +227,7 @@ function approve_reconciliation(frm) {
 				},
 			});
 		},
-		__("Approve Cash Position Reconciliation"),
+		__("Approve Cash Discrepancy"),
 		__("Approve")
 	);
 }

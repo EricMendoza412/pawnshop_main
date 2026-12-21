@@ -1,5 +1,6 @@
 import frappe
 from frappe import _
+from pawnshop_management.operations_access_control.branch_review import manager_branch_selection, manager_report_branches
 from pawnshop_management.operations_access_control.vault_custodian import require_vault_custodian_access
 
 
@@ -18,9 +19,18 @@ BRANCH_CODES = {
 
 def execute(filters=None):
 	filters = frappe._dict(filters or {})
-	branch = normalize_branch(filters.get("branch")) or get_branch_from_ip()
-	if not {"Auditor", "Operations Manager"}.intersection(frappe.get_roles(frappe.session.user)):
-		require_vault_custodian_access(filters, branch)
+	user = frappe.session.user
+	roles = frappe.get_roles(user)
+	branches = manager_report_branches(user, roles)
+	branch = normalize_branch(filters.get("branch"))
+	if branches is not None:
+		branch = manager_branch_selection(branch, branches, get_branch_from_ip())
+	else:
+		branch = branch or get_branch_from_ip()
+		if user != "Administrator" and not {"Auditor", "Operations Manager"}.intersection(roles):
+			require_vault_custodian_access(filters, branch)
+	if not branch:
+		return get_columns(), [], _("Select a branch to view the report.")
 	report_date = filters.get("date")
 
 	inventory_count = get_inventory_count(branch, report_date)
@@ -48,8 +58,16 @@ def get_branch_from_ip():
 
 
 @frappe.whitelist()
-def get_default_branch():
-	return get_branch_from_ip()
+def get_branch_options():
+	user = frappe.session.user
+	roles = frappe.get_roles(user)
+	branches = manager_report_branches(user, roles)
+	default = get_branch_from_ip()
+	if branches is not None:
+		default = manager_branch_selection(None, branches, default)
+	elif user == "Administrator" or {"Auditor", "Operations Manager"}.intersection(roles):
+		branches = frappe.get_all("Branch", pluck="name", order_by="name")
+	return {"branches": branches, "default": default}
 
 
 def get_inventory_count(branch, report_date):

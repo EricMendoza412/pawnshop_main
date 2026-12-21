@@ -32,7 +32,7 @@ class TestCashPositionReport(unittest.TestCase):
 		for role in ("Auditor", "Operations Manager"):
 			for cashier in ("other@example.com", None):
 				with self.subTest(role=role, cashier=cashier):
-					self.get_roles.return_value = ["Employee", role]
+					self.get_roles.return_value = ["Employee", role, "Chief Executive Officer"]
 					get_value.return_value = cashier
 					access = _get_cash_position_report_create_access(branch="TEST", user="manager@example.com")
 					self.assertTrue(access["allowed"])
@@ -48,7 +48,7 @@ class TestCashPositionReport(unittest.TestCase):
 	def test_exempt_roles_can_open_form_without_workstation_branch(self, get_branch):
 		for role in ("Auditor", "Operations Manager"):
 			with self.subTest(role=role):
-				self.get_roles.return_value = [role]
+				self.get_roles.return_value = [role, "Chief Executive Officer"]
 				access = _get_cash_position_report_create_access(user="manager@example.com")
 				self.assertTrue(access["allowed"])
 				self.assertIsNone(access["branch"])
@@ -56,8 +56,28 @@ class TestCashPositionReport(unittest.TestCase):
 	def test_exempt_roles_can_insert_for_selected_branch(self):
 		for role in ("Auditor", "Operations Manager"):
 			with self.subTest(role=role):
-				self.get_roles.return_value = [role]
+				self.get_roles.return_value = [role, "Chief Executive Officer"]
 				CashPositionReport.before_insert(frappe._dict(branch="TEST"))
+
+	@patch("frappe.get_all")
+	@patch("pawnshop_management.pawnshop_management.doctype.cash_position_report.cash_position_report.get_branch_from_request_ip", return_value="OTHER")
+	def test_manager_defaults_and_assignment_enforcement(self, workstation, get_all):
+		self.get_roles.return_value = ["Operations Manager"]
+		user = "manager@example.com"
+		get_all.return_value = ["A"]
+		self.assertEqual(_get_cash_position_report_create_access(user=user)["branch"], "A")
+		get_all.assert_called_with("Branch", filters={"operations_manager": user}, pluck="name", order_by="name")
+		get_all.return_value = ["A", "B"]
+		self.assertIsNone(_get_cash_position_report_create_access(user=user)["branch"])
+		workstation.return_value = "B"
+		self.assertEqual(_get_cash_position_report_create_access(user=user)["branch"], "B")
+		with patch("frappe.session", frappe._dict(user=user)):
+			with self.assertRaises(frappe.PermissionError):
+				CashPositionReport.before_insert(frappe._dict(branch="OTHER"))
+			with self.assertRaises(frappe.PermissionError):
+				CashPositionReport.validate(frappe._dict(branch="OTHER"))
+		get_all.return_value = []
+		self.assertFalse(_get_cash_position_report_create_access(user=user)["allowed"])
 
 	@patch("frappe.throw", side_effect=frappe.ValidationError)
 	def test_branch_is_required_before_validating_report_totals(self, throw):

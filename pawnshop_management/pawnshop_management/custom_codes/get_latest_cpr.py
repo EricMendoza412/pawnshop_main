@@ -1,7 +1,10 @@
 import frappe
 
+from pawnshop_management.operations_access_control.branch_review import require_manager_report_branch
+
 @frappe.whitelist()
 def get_latest_cpr(branch):
+    require_manager_report_branch(branch)
     filters = {
         "branch": branch,
         "docstatus": 1

@@ -283,15 +283,8 @@ class TestFundTransfer(unittest.TestCase):
 	def test_system_adjustment_preserves_internal_authorization(self):
 		from pawnshop_management.pawnshop_management.doctype.fund_transfer.fund_transfer import create_cash_position_adjustment
 		self._fund_vault()
+		position = self._close_vault(900)
 		frappe.set_user("Administrator")
-		# Use an actual linked document so link validation is exercised.
-		position = frappe.get_doc({"doctype": "Vault Cash Position", "branch": TEST_BRANCH})
-		position._vault_balance_snapshot = get_balance_preview(position.branch)["token"]
-		position.insert(ignore_permissions=True)
-		for row in position.php_denominations:
-			row.amount = 900 if row.denomination == 100 else 0
-		position.save()
-		position.submit()
 		name = create_cash_position_adjustment(position, "PHP", -100)
 		doc = frappe.get_doc("Fund Transfer", name)
 		self.assertEqual((doc.docstatus, doc.status, doc.civ_balance), (1, "Submitted", 900))
@@ -350,7 +343,7 @@ class TestFundTransfer(unittest.TestCase):
 		frappe.set_user(self.vc)
 		rover_draft = self._new_transfer("Rover to Vault")
 		position = self._close_vault(900)
-		self.assertEqual(position.reconciliation_status, "Pending Accounting Review")
+		self.assertEqual(position.reconciliation_status, "Pending Review")
 		for user, transfer_type in ((self.cashier, "Remittance to Vault"), (self.vc, "Armored Van to Vault"), ("Administrator", "Armored Van to Vault")):
 			frappe.set_user(user)
 			for currency in ("PHP", "USD"):
@@ -410,6 +403,71 @@ class TestFundTransfer(unittest.TestCase):
 		self._fund_vault()
 		self.assertIsNone(get_entry_context(TEST_BRANCH, "PHP")["closed_position"])
 
+	def test_assigned_reviewers_approve_once_and_unlock_printing(self):
+		from pawnshop_management.pawnshop_management.doctype.vault_cash_position.vault_cash_position import (
+			approve_reconciliation, get_action_context,
+		)
+		self._fund_vault()
+		self._fund_vault("USD")
+		position = self._close_vault(900)
+		position.reconciliation_status = "Reconciled"  # A client-supplied status cannot unlock printing.
+		with self.assertRaises(frappe.PermissionError):
+			position.before_print()
+		frappe.set_user("Administrator")
+		manager = self._create_user("ft.manager@example.com", ["Operations Manager"])
+		supervisor = self._create_user("ft.supervisor@example.com", ["Supervisor"])
+		analyst = self._create_user("ft.analyst@example.com", ["Accounting Analyst"])
+		branch = frappe.get_doc("Branch", TEST_BRANCH)
+		branch.operations_manager = supervisor
+		with self.assertRaises(frappe.ValidationError):
+			branch.save()
+		branch.reload()
+		branch.operations_manager = manager
+		branch.supervisor = supervisor
+		branch.save()
+		frappe.set_user(analyst)
+		self.assertFalse(get_action_context(position.name)["can_reconcile"])
+		with self.assertRaises(frappe.PermissionError):
+			approve_reconciliation(position.name, "Analyst")
+		frappe.set_user(manager)
+		self.assertTrue(get_action_context(position.name)["can_reconcile"])
+		frappe.db.set_value("Branch", TEST_BRANCH, "operations_manager", None)
+		with self.assertRaises(frappe.PermissionError):
+			approve_reconciliation(position.name, "Reassigned")
+		frappe.set_user(supervisor)
+		branch.reload()
+		branch.supervisor = None
+		with self.assertRaises(frappe.PermissionError):
+			branch.save(ignore_permissions=True)
+		self.assertTrue(get_action_context(position.name)["can_reconcile"])
+		with self.assertRaises(frappe.ValidationError):
+			approve_reconciliation(position.name, " ")
+		approve_reconciliation(position.name, "Both counts verified")
+		position.reload()
+		self.assertEqual(position.reconciled_by, supervisor)
+		self.assertEqual(position.php_reconciled_ending_balance, 900)
+		self.assertEqual(position.usd_reconciled_ending_balance, 0)
+		self.assertTrue(position.php_adjustment_fund_transfer and position.usd_adjustment_fund_transfer)
+		position.before_print()
+		self.assertFalse(get_action_context(position.name)["can_reconcile"])
+		with self.assertRaises(frappe.ValidationError):
+			approve_reconciliation(position.name, "Duplicate")
+		self.assertEqual(frappe.db.count("Fund Transfer", {"cash_position": position.name}), 2)
+
+	def test_assigned_operations_manager_can_approve(self):
+		from pawnshop_management.pawnshop_management.doctype.vault_cash_position.vault_cash_position import approve_reconciliation
+		self._fund_vault()
+		position = self._close_vault(1100)
+		frappe.set_user("Administrator")
+		manager = self._create_user("ft.manager@example.com", ["Operations Manager"])
+		frappe.db.set_value("Branch", TEST_BRANCH, "operations_manager", manager)
+		frappe.set_user(manager)
+		approve_reconciliation(position.name, "Verified overage")
+		position.reload()
+		self.assertEqual(position.reconciled_by, manager)
+		self.assertEqual(position.php_reconciled_ending_balance, 1100)
+		self.assertFalse(position.usd_adjustment_fund_transfer)
+
 	def test_reconciliation_after_close_is_allowed_only_for_matching_system_adjustment(self):
 		from pawnshop_management.pawnshop_management.doctype.vault_cash_position.vault_cash_position import approve_reconciliation
 		from pawnshop_management.pawnshop_management.doctype.fund_transfer.fund_transfer import create_cash_position_adjustment
@@ -418,12 +476,13 @@ class TestFundTransfer(unittest.TestCase):
 		frappe.set_user("Administrator")
 		with self.assertRaises(frappe.PermissionError):
 			create_cash_position_adjustment(position, "PHP", -99)
-		approve_reconciliation(position.name)
+		approve_reconciliation(position.name, "Verified shortage")
 		position.reload()
 		adjustment = frappe.get_doc("Fund Transfer", position.php_adjustment_fund_transfer)
 		self.assertEqual((adjustment.docstatus, adjustment.civ_balance), (1, 900))
+		self.assertEqual((adjustment.opening_civ_balance, adjustment.vault_balance_change), (1000, -100))
 		with self.assertRaises(frappe.ValidationError):
-			approve_reconciliation(position.name)
+			approve_reconciliation(position.name, "Verified shortage")
 		with self.assertRaisesRegex(frappe.ValidationError, "Fund transfers are closed"):
 			self._new_transfer("Armored Van to Vault")
 

@@ -8,6 +8,11 @@ from frappe.model.document import Document
 from frappe.utils import today
 from pawnshop_management.pawnshop_management.report.vc_report.vc_report import get_vc_report_data
 from pawnshop_management.operations_access_control.access_control import get_branch_from_request_ip
+from pawnshop_management.operations_access_control.branch_review import (
+	manager_branch_selection,
+	manager_report_branches,
+	require_manager_report_branch,
+)
 
 
 CPR_CREATE_RESTRICTED_MESSAGE = _(
@@ -294,6 +299,7 @@ def check_new_submissions(loaded_at: str, branch: str = None):
 	Returns whether there are any submitted docs after `loaded_at`.
 	Uses `modified` as a practical proxy for 'submitted time' (submit updates modified).
 	"""
+	require_manager_report_branch(branch)
 	doctypes_to_check = ["Pawn Ticket Jewelry", "Pawn Ticket Non Jewelry", "Agreement to Sell", "Provisional Receipt", "Subastado Sales Commissions", "Fund Transfer", "Acknowledgement Receipt" ]
 	filters_common = {"docstatus": ["!=", 2]}
 	details = []
@@ -374,17 +380,22 @@ def get_pawnshop_fund_transfer_totals(branch, report_date):
 		"Cash Position Report", "create"
 	):
 		frappe.throw(_("Not permitted to read Cash Position Report totals."), frappe.PermissionError)
+	require_manager_report_branch(branch)
 	return _get_pawnshop_fund_transfer_totals(branch, report_date)
 
 
 def _get_cash_position_report_create_access(branch=None, user=None):
 	user = user or frappe.session.user
+	roles = frappe.get_roles(user)
+	branches = manager_report_branches(user, roles)
+	if branches is not None:
+		if not branches:
+			return {"allowed": False, "branch": None, "message": _("No branches are assigned to you. Contact your administrator.")}
+		selected = manager_branch_selection(branch, branches, get_branch_from_request_ip())
+		return {"allowed": True, "branch": selected, "branches": branches, "message": None}
+
 	branch = branch or get_branch_from_request_ip()
-
-	if user == "Administrator":
-		return {"allowed": True, "branch": branch, "message": None}
-
-	if {"Auditor", "Operations Manager"}.intersection(frappe.get_roles(user)):
+	if user == "Administrator" or {"Auditor", "Operations Manager"}.intersection(roles):
 		return {"allowed": True, "branch": branch, "message": None}
 
 	if not branch:
@@ -419,6 +430,7 @@ class CashPositionReport(Document):
 	def validate(self):
 		if not self.branch:
 			frappe.throw(_("Please select a Branch before saving the Cash Position Report."))
+		require_manager_report_branch(self.branch)
 		self.validate_pawnshop_fund_transfer_totals()
 
 	def validate_pawnshop_fund_transfer_totals(self):

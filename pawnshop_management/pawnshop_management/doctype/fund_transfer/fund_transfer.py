@@ -180,14 +180,13 @@ class FundTransfer(Document):
 		validate_fund_transfer_day_open(self.branch, posting_date)
 
 	def _validate_reconciliation_adjustment(self):
-		from pawnshop_management.pawnshop_management.doctype.vault_cash_position.vault_cash_position import _is_accounting_analyst
+		from pawnshop_management.operations_access_control.branch_review import can_approve_discrepancy
 
-		if not self.cash_position or not _is_accounting_analyst(frappe.session.user):
+		if not self.cash_position:
 			frappe.throw(_("Invalid reconciliation adjustment."), frappe.PermissionError)
 		position = frappe.get_doc("Vault Cash Position", self.cash_position, for_update=True)
 		variance = position.get(self.currency.lower() + "_variance") if position else None
-		if (not position or position.branch != self.branch or position.docstatus != 1
-			or position.reconciliation_status != "Pending Accounting Review"
+		if (not position or position.branch != self.branch or not can_approve_discrepancy(position, for_update=True)
 			or not flt(variance) or flt(self.vault_balance_change) != flt(variance)
 			or flt(self.amount) != abs(flt(variance))):
 			frappe.throw(_("The adjustment must match a submitted Vault Cash Position awaiting reconciliation."), frappe.PermissionError)

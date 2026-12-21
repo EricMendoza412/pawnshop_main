@@ -49,6 +49,7 @@ function harness(overrides = {}) {
 		is_new: () => overrides.isNew !== false,
 		disable_save() { this.saveEnabled = false; }, enable_save() { this.saveEnabled = true; },
 		fieldEnabled: {},
+		set_query(field, query) { this.branchQuery = query; },
 		refresh_field() {}, toggle_enable(fields, enabled) {
 			for (const field of Array.isArray(fields) ? fields : [fields]) this.fieldEnabled[field] = enabled;
 		},
@@ -306,4 +307,24 @@ test('discard results when the form switches to another document', async () => {
 	await loading;
 	assert.equal(h.frm.doc.gcash, 123);
 	assert.deepEqual(h.overlays, ['Loading data', 'unfreeze']);
+});
+
+test('a restricted manager cannot load another branch by typing its name', async () => {
+	const h = harness({ roles: ['Operations Manager'], call: method => method.endsWith('get_cash_position_report_create_access')
+		? { message: {allowed: true, branch: 'TEST', branches: ['TEST', 'SECOND']} } : h.defaultCall(method) });
+	await h.events.onload(h.frm);
+	assert.deepEqual([...h.frm.branchQuery().filters.name[1]], ['TEST', 'SECOND']);
+	const requestCount = h.requests.length;
+	await h.frm.set_value('branch', 'OTHER');
+	assert.equal(h.frm.saveEnabled, false);
+	assert.equal(h.requests.length, requestCount);
+	assert.match(h.messages.at(-1), /assigned/);
+});
+
+test('a new report cannot reuse a previous branch number after switching', async () => {
+	const h = harness({roles: ['Operations Manager', 'Chief Executive Officer']});
+	await h.events.onload(h.frm);
+	assert.equal(h.frm.doc.naming_series, 'No-20-.######');
+	await h.frm.set_value('branch', 'OTHER');
+	assert.equal(h.frm.doc.naming_series, '');
 });

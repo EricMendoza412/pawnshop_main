@@ -10,10 +10,12 @@ from pawnshop_management.pawnshop_management.doctype.vault_cash_position.vault_c
 
 from pawnshop_management.pawnshop_management.doctype.fund_transfer.fund_transfer import request_approval
 from pawnshop_management.pawnshop_management.doctype.vault_cash_position.vault_cash_position import (
+	VaultCashPosition,
 	PHP_DENOMINATIONS,
 	USD_DENOMINATIONS,
 	_print_signature_line,
 	approve_reconciliation,
+	get_action_context,
 	get_permission_query_conditions,
 	has_permission,
 )
@@ -55,6 +57,20 @@ class TestVaultCashPosition(unittest.TestCase):
 		frappe.set_user("Administrator")
 		frappe.db.rollback()
 
+	@patch("frappe.msgprint")
+	def test_incident_reminder_thresholds(self, msgprint):
+		for php, usd, reminders in ((0, 0, 0), (-49.75, 0, 0), (0, 0.99, 0),
+			(-50, 0, 1), (50, 0, 1), (0, -1, 1), (0, 1, 1), (-100, 2, 1)):
+			with self.subTest(php=php, usd=usd):
+				msgprint.reset_mock()
+				doc = frappe.new_doc("Vault Cash Position")
+				doc.php_variance, doc.usd_variance = php, usd
+				with patch.object(doc, "db_set"):
+					VaultCashPosition.on_submit(doc)
+				self.assertEqual(msgprint.call_count, reminders)
+				if reminders:
+					self.assertIn("Incident Report", msgprint.call_args.args[0])
+
 	def test_first_position_establishes_both_opening_balances(self):
 		doc = self._new_position(php_counts={1000: 2}, usd_counts={100: 3})
 		doc.submit()
@@ -91,11 +107,12 @@ class TestVaultCashPosition(unittest.TestCase):
 			self.assertFalse(has_permission(doc, "submit", custodian))
 
 	def test_before_print_adds_underlined_custodian_and_blank_manager_lines(self):
-		doc = frappe.new_doc("Vault Cash Position")
+		doc = self._new_position({1000: 1}, {})
+		doc.submit()
 		doc.vault_custodian = "custodian@example.com"
 		doc.usd_currency = None
 
-		with patch.object(frappe.db, "get_value", return_value="Juan Dela Cruz"):
+		with patch.object(frappe.db, "get_value", side_effect=[frappe._dict(docstatus=1, reconciliation_status="Balanced"), "Juan Dela Cruz"]):
 			doc.before_print()
 
 		self.assertIn("Juan Dela Cruz", doc.signature_over_printed_name)
@@ -106,14 +123,14 @@ class TestVaultCashPosition(unittest.TestCase):
 		self.assertEqual(doc.usd_currency, "USD")
 
 	def test_before_print_formats_usd_summary_with_dollar_sign(self):
-		doc = frappe.new_doc("Vault Cash Position")
+		doc = self._new_position({}, {100: 10, 50: 1})
+		doc.submit()
 		doc.usd_currency = None
 		doc.usd_system_civ_balance = 1050
 		doc.usd_actual_cash = 1050
 		doc.usd_variance = 0
 
-		with patch.object(frappe.db, "get_value", return_value=""):
-			doc.before_print()
+		doc.before_print()
 
 		for fieldname in ("usd_system_civ_balance", "usd_actual_cash", "usd_variance"):
 			formatted_value = doc.get_formatted(fieldname)
@@ -126,7 +143,7 @@ class TestVaultCashPosition(unittest.TestCase):
 		self.assertIn("Custodian &lt;One&gt;", line)
 		self.assertNotIn("Custodian <One>", line)
 
-	def test_submitted_position_blocks_transfers_but_allows_reconciliation(self):
+	def test_closed_branch_allows_administrator_to_approve_own_discrepancy_once(self):
 		incoming = frappe.new_doc("Fund Transfer")
 		incoming.update(
 			{
@@ -153,9 +170,9 @@ class TestVaultCashPosition(unittest.TestCase):
 		self.assertEqual(position.php_system_civ_balance, 1000)
 		self.assertEqual(position.php_actual_cash, 900)
 		self.assertEqual(position.php_variance, -100)
-		self.assertEqual(position.reconciliation_status, "Pending Accounting Review")
+		self.assertEqual(position.reconciliation_status, "Pending Review")
 
-		# Even while Accounting review is pending, the branch is closed.
+		# Even while review is pending, the branch is closed.
 		second = frappe.new_doc("Fund Transfer")
 		second.update(
 			{
@@ -168,14 +185,31 @@ class TestVaultCashPosition(unittest.TestCase):
 		with self.assertRaisesRegex(frappe.ValidationError, "Fund transfers are closed"):
 			second.insert()
 
-		approve_reconciliation(position.name, "Approved test shortage")
+		self.assertEqual(position.vault_custodian, "Administrator")
+		self.assertTrue(get_action_context(position.name)["can_reconcile"])
+		approve_reconciliation(position.name, "Verified PHP shortage")
 		position.reload()
 		self.assertEqual(position.reconciliation_status, "Reconciled")
+		self.assertEqual(position.reconciled_by, "Administrator")
 		self.assertTrue(position.php_adjustment_fund_transfer)
-		adjustment = frappe.get_doc("Fund Transfer", position.php_adjustment_fund_transfer)
-		self.assertEqual(adjustment.vault_balance_change, -100)
-		self.assertEqual(adjustment.opening_civ_balance, 1000)
-		self.assertEqual(adjustment.civ_balance, 900)
+		self.assertEqual(position.php_reconciled_ending_balance, 900)
+		self.assertFalse(get_action_context(position.name)["can_reconcile"])
+		with self.assertRaises(frappe.ValidationError):
+			approve_reconciliation(position.name, "Duplicate")
+
+	def test_assigned_reviewers_still_cannot_approve_own_submission(self):
+		from pawnshop_management.operations_access_control.branch_review import can_approve_discrepancy
+
+		user = "reviewer@example.com"
+		position = frappe._dict(
+			branch=TEST_BRANCH, docstatus=1, reconciliation_status="Pending Review", vault_custodian=user
+		)
+		assignments = frappe._dict(operations_manager=user, supervisor=user)
+		roles = ["Operations Manager", "Supervisor", "System Manager"]
+		with patch("frappe.session", frappe._dict(user=user)), patch("frappe.get_roles", return_value=roles), patch.object(
+			frappe.db, "get_value", return_value=assignments
+		):
+			self.assertFalse(can_approve_discrepancy(position))
 
 	def _new_position(self, php_counts, usd_counts):
 		doc = frappe.new_doc("Vault Cash Position")
@@ -231,7 +265,7 @@ class TestVaultCashPosition(unittest.TestCase):
 		self.assertEqual(stored.php_variance, -100000)
 		stored.submit()
 		stored.reload()
-		self.assertEqual(stored.reconciliation_status, "Pending Accounting Review")
+		self.assertEqual(stored.reconciliation_status, "Pending Review")
 
 	def test_missing_snapshot_rejected_even_for_administrator(self):
 		doc = frappe.get_doc({"doctype": "Vault Cash Position", "branch": TEST_BRANCH})
