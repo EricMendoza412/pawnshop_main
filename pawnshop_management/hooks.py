@@ -39,6 +39,9 @@ app_include_js = "/assets/pawnshop_management/js/branch_role_access.js"
 doctype_js = {
 	"Branch": "public/js/branch.js",
 	"Contact": "public/js/contact.js",
+	"Pawn Ticket Jewelry": "public/js/pawn_approvals.js",
+	"Pawn Ticket Non Jewelry": "public/js/pawn_approvals.js",
+	"Agreement to Sell": "public/js/pawn_approvals.js",
 }
 
 override_doctype_class = {
@@ -100,6 +103,8 @@ permission_query_conditions = {
 }
 #
 has_permission = {
+	"Pawn Ticket Jewelry": "pawnshop_management.operations_access_control.pawn_approvals.has_permission",
+	"Pawn Ticket Non Jewelry": "pawnshop_management.operations_access_control.pawn_approvals.has_permission",
 	"Branch Role Assignment": "pawnshop_management.operations_access_control.doctype.branch_role_assignment.branch_role_assignment.has_permission",
 	"VC Turnover Checklist": "pawnshop_management.pawnshop_management.doctype.vc_turnover_checklist.vc_turnover_checklist.has_permission",
 	"Transfer Tracker": "pawnshop_management.pawnshop_management.doctype.transfer_tracker.transfer_tracker.has_permission",
@@ -129,6 +134,28 @@ has_permission = {
 # }
 
 doc_events = {
+    "Pawn Ticket Jewelry": {
+        "validate": "pawnshop_management.operations_access_control.pawn_approvals.validate",
+        "before_update_after_submit": "pawnshop_management.operations_access_control.pawn_approvals.validate",
+        "before_submit": "pawnshop_management.operations_access_control.pawn_approvals.before_submit",
+        "before_print": "pawnshop_management.operations_access_control.pawn_approvals.before_print",
+        "before_cancel": "pawnshop_management.operations_access_control.pawn_approvals.lock_document_customer",
+    },
+    "Pawn Ticket Non Jewelry": {
+        "validate": "pawnshop_management.operations_access_control.pawn_approvals.validate",
+        "before_update_after_submit": "pawnshop_management.operations_access_control.pawn_approvals.validate",
+        "before_submit": "pawnshop_management.operations_access_control.pawn_approvals.before_submit",
+        "before_print": "pawnshop_management.operations_access_control.pawn_approvals.before_print",
+        "before_cancel": "pawnshop_management.operations_access_control.pawn_approvals.lock_document_customer",
+    },
+    "Agreement to Sell": {
+        "before_update_after_submit": "pawnshop_management.operations_access_control.pawn_approvals.lock_document_customer",
+        "before_cancel": "pawnshop_management.operations_access_control.pawn_approvals.lock_document_customer",
+        "before_submit": "pawnshop_management.operations_access_control.pawn_approvals.before_submit",
+    },
+    "Provisional Receipt": {
+        "before_submit": "pawnshop_management.operations_access_control.pawn_approvals.lock_receipt_customer",
+    },
 	"Branch": {
 		"validate": "pawnshop_management.operations_access_control.branch_review.validate_branch_approvers",
 	},
@@ -252,3 +279,8 @@ on_login = "pawnshop_management.pawnshop_management.custom_codes.log_in.post_log
 # 	"Company",
 # 	"Branch"
 # ]
+
+# Standard Submit enters the pawn approval workflow.
+override_whitelisted_methods = {
+    "frappe.model.workflow.apply_workflow": "pawnshop_management.operations_access_control.pawn_approvals.apply_workflow",
+}

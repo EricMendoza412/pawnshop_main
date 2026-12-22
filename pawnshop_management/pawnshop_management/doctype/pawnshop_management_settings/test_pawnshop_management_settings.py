@@ -13,6 +13,13 @@ from pawnshop_management.pawnshop_management.patches.v1_0 import set_jewelry_a_s
 
 
 class TestPawnshopManagementSettings(unittest.TestCase):
+    def setUp(self):
+        # These tests isolate the existing series-limit settings; matrix validation
+        # and settings persistence have their own unit and integration coverage.
+        matrix = patch.object(settings, "validate_settings")
+        matrix.start()
+        self.addCleanup(matrix.stop)
+
     def test_positive_jewelry_limit(self):
         for value in (40000, 50000, 40000.01):
             settings.PawnshopManagementSettings.validate(

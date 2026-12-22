@@ -592,7 +592,7 @@ function load_customer_id_pictures(frm) {
 				options.map(option => option.label).join('\n')
 			);
 
-			frm.toggle_display('customer_id_picture', options.length > 1);
+			frm.toggle_display('customer_id_picture', options.length > 0);
 
 			if (data.selected) {
 				const selected_option = options.find(option => option.value === data.selected);

@@ -1,0 +1,38 @@
+{
+ "doctype": "DocType",
+ "name": "Pawn Approval Matrix Row",
+ "module": "Pawnshop Management",
+ "istable": 1,
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "minimum",
+  "maximum",
+  "approval"
+ ],
+ "fields": [
+  {
+   "fieldname": "minimum",
+   "label": "From",
+   "fieldtype": "Currency",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "maximum",
+   "label": "To",
+   "fieldtype": "Currency",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "approval",
+   "label": "Required Approval",
+   "fieldtype": "Select",
+   "reqd": 1,
+   "in_list_view": 1,
+   "options": "No additional approval\nSenior Appraiser or Branch Supervisor\nBranch Supervisor\nArea Manager\nArea Manager, then CEO"
+  }
+ ],
+ "permissions": []
+}

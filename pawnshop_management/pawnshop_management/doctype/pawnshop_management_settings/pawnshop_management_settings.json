@@ -17,7 +17,9 @@
   "jewelry_maturity_days",
   "jewelry_expiry_days",
   "non_jewelry_maturity_days",
-  "non_jewelry_expiry_days"
+  "non_jewelry_expiry_days",
+  "approval_matrix_section",
+  "approval_matrix"
  ],
  "fields": [
   {
@@ -96,6 +98,19 @@
    "fieldtype": "Table",
    "label": "Promo Schedule",
    "options": "Jewelry Promo Schedule"
+  },
+  {
+   "fieldname": "approval_matrix_section",
+   "label": "Approval Matrix",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "approval_matrix",
+   "label": "Pawn Ticket Approval Matrix",
+   "fieldtype": "Table",
+   "options": "Pawn Approval Matrix Row",
+   "reqd": 1,
+   "description": "Applies to combined customer balances, pending transactions and the proposed principal. Enter continuous whole-peso ranges starting at zero. Amounts above the highest To value are blocked. Agreement to Sell approvals are excluded."
   }
  ],
  "index_web_pages_for_search": 1,

@@ -7,9 +7,11 @@ from frappe.utils import flt
 from pawnshop_management.pawnshop_management.loan_dates import validate_loan_periods
 
 from pawnshop_management.pawnshop_management.jewelry_interest import validate_promo_settings
+from pawnshop_management.operations_access_control.approval_matrix import validate_settings
 
 class PawnshopManagementSettings(Document):
 	def validate(self):
+		validate_settings(self)
 		validate_loan_periods(self)
 		validate_promo_settings(self)
 		if flt(self.jewelry_a_series_limit) <= 0:
