@@ -190,6 +190,13 @@ class ServiceTest(unittest.TestCase):
         with self.assertRaises(frappe.ValidationError):
             app.before_submit(ticket(docstatus=1))
 
+    def test_client_replacement_flags_do_not_bypass_approval(self):
+        self.use(app.MODULE + 'lock_customer')
+        self.use(app.MODULE + 'balances', return_value=info())
+        with self.assertRaises(frappe.ValidationError):
+            app.before_submit(ticket(docstatus=1, flags={'paper_replacement_doc': True},
+                                     replacement_source='EXISTING-TICKET'))
+
     def test_administrator_exempt_from_manager_creation_restriction(self):
         self.use('frappe.get_roles', return_value=['Operations Manager'])
         self.use('frappe.session', frappe._dict(user='Administrator'))
@@ -241,6 +248,27 @@ class ServiceTest(unittest.TestCase):
         self.use(app.MODULE + 'lock_customer')
         self.use(app.MODULE + 'balances', return_value=info(30000))
         app.before_submit(ticket(desired_principal=30000, docstatus=1))
+
+    def test_renewal_amendments_follow_verified_cancelled_chain(self):
+        for dt in app.TICKETS:
+            old = ticket(doctype=dt, name='OLD', docstatus=1, inventory_tracking_no='ITEM')
+            parent = ticket(doctype=dt, name='NEW', pawn_ticket='NEW', docstatus=2,
+                            created_by_pr='PR', old_pawn_ticket='OLD', inventory_tracking_no='ITEM')
+            middle = ticket(**dict(parent, name='NEW-1', pawn_ticket='NEW-1', amended_from='NEW'))
+            doc = ticket(**dict(parent, name='NEW-2', pawn_ticket='NEW-2', docstatus=0, amended_from='NEW-1'))
+            receipt = Ticket(docstatus=1, transaction_type='Renewal', pawn_ticket_type=dt,
+                             pawn_ticket_no='OLD', new_pawn_ticket_no='NEW', branch='TEST')
+            records = {'OLD':old, 'NEW':parent, 'NEW-1':middle, 'PR':receipt}
+            with patch('frappe.get_doc', side_effect=lambda dt, name: records[name]):
+                self.assertIs(app.renewal_source(doc),old)
+                for field, value in [('docstatus',1), ('customers_tracking_no','OTHER'),
+                                     ('created_by_pr','OTHER'), ('inventory_tracking_no','OTHER'),
+                                     ('desired_principal',30000), ('amended_from','NEW-1')]:
+                    saved = parent.get(field)
+                    parent[field] = value
+                    with self.subTest(doctype=dt, field=field), self.assertRaises(frappe.ValidationError):
+                        app.renewal_source(doc)
+                    parent[field] = saved
 
     def prepare_action(self, required=None):
         self.doc = ticket()

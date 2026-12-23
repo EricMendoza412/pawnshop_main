@@ -147,7 +147,7 @@ def renewal_source(doc):
     pr = frappe.get_doc('Provisional Receipt', doc.created_by_pr)
     old = frappe.get_doc(doc.doctype, pr.pawn_ticket_no)
     if (pr.docstatus != 1 or pr.transaction_type not in ('Renewal', 'Renewal w/ Amortization')
-            or pr.pawn_ticket_type != doc.doctype or pr.new_pawn_ticket_no != doc.pawn_ticket
+            or pr.pawn_ticket_type != doc.doctype or not renewal_number_matches(doc, pr.new_pawn_ticket_no)
             or doc.old_pawn_ticket != old.name or old.docstatus != 1
             or old.branch != doc.branch or pr.branch != doc.branch
             or customer_of(old) != customer_of(doc)
@@ -155,6 +155,30 @@ def renewal_source(doc):
             or Decimal(str(amount_of(doc))) > Decimal(str(amount_of(old)))):
         frappe.throw(_('Invalid renewal link; a new loan cannot bypass approval.'))
     return old
+
+
+def renewal_number_matches(doc, receipt_number):
+    """Follow verified cancelled predecessors when a renewal ticket is amended."""
+    current = doc
+    seen = {doc.name}
+    numbers = {doc.get('pawn_ticket')}
+    while current.get('amended_from'):
+        name = current.amended_from
+        if name in seen:
+            return False
+        seen.add(name)
+        parent = frappe.get_doc(doc.doctype, name)
+        if (parent.docstatus != 2 or parent.branch != doc.branch
+                or customer_of(parent) != customer_of(doc)
+                or parent.inventory_tracking_no != doc.inventory_tracking_no
+                or parent.get('created_by_pr') != doc.get('created_by_pr')
+                or parent.get('old_pawn_ticket') != doc.get('old_pawn_ticket')
+                or Decimal(str(amount_of(current))) > Decimal(str(amount_of(parent)))):
+            return False
+        current = parent
+        numbers.update((parent.name, parent.get('pawn_ticket')))
+    # Accept the receipt's original ticket number or a verified intermediate amendment.
+    return bool(receipt_number) and receipt_number in numbers
 
 
 def branch_officers(doc, lock=False):
