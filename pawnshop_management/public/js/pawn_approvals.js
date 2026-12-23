@@ -1,5 +1,5 @@
 /* Shared balance dialog and document-only approval Actions. */
-(() => {
+;(() => {
     // Each of the three DocType bundles includes this shared script.
     if (frappe._pawn_approvals_installed) return;
     frappe._pawn_approvals_installed = true;

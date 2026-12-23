@@ -3,6 +3,13 @@ const assert = require('assert');
 const fs = require('fs');
 const vm = require('vm');
 const path = require('path');
+// Frappe concatenates DocType scripts and hooks before evaluating them.
+// Agreement to Sell ends with an unterminated form.on(...) expression.
+const atsScript = fs.readFileSync(path.join(__dirname, '../pawnshop_management/doctype/agreement_to_sell/agreement_to_sell.js'), 'utf8');
+const sharedScript = fs.readFileSync(path.join(__dirname, '../public/js/pawn_approvals.js'), 'utf8');
+assert.doesNotThrow(() => vm.runInNewContext(atsScript + '\n' + sharedScript, {
+    frappe: {ui: {form: {on() {}}}}
+}), 'The combined Agreement to Sell and shared scripts must evaluate successfully');
 const events = {};
 const calls = [];
 const dialogs = [];
