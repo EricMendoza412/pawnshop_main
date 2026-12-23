@@ -69,8 +69,7 @@ def update_connected_provisional_receipt(previous_pawn_ticket, pawn_ticket_type,
 		frappe.db.set_value("Provisional Receipt", pr_renewal_check[0].name, "new_pawn_ticket_no", new_pawn_ticket_no)
 
 
-@frappe.whitelist()
-def transfer_to_next_pt_j(pawn_ticket, nxt_pt):
+def _transfer_to_next_pt_j(pawn_ticket, nxt_pt):
 	resolve_rate(frappe.get_doc("Pawn Ticket Jewelry", pawn_ticket), persist=True)
 	
     # cancel paper jammed pawn ticket
@@ -78,7 +77,6 @@ def transfer_to_next_pt_j(pawn_ticket, nxt_pt):
 	frappe.db.set_value('Pawn Ticket Jewelry', pawn_ticket, 'change_status_date', today())
 	frappe.db.set_value('Pawn Ticket Jewelry', pawn_ticket, 'transfer_pt', nxt_pt)
 	frappe.db.set_value('Pawn Ticket Jewelry', pawn_ticket, 'docstatus', 2)
-	frappe.db.commit()
 
     # transfer paper jammed PT details to the next PT
 	previous_pawn_ticket = frappe.get_doc("Pawn Ticket Jewelry", pawn_ticket)
@@ -124,15 +122,13 @@ def transfer_to_next_pt_j(pawn_ticket, nxt_pt):
 	new_pawn_ticket.last_j_sangla_date_in_gp = previous_pawn_ticket.last_j_sangla_date_in_gp
 	new_pawn_ticket.last_nj_sangla_date_in_branch = previous_pawn_ticket.last_nj_sangla_date_in_branch
 	new_pawn_ticket.last_nj_sangla_date_in_gp = previous_pawn_ticket.last_nj_sangla_date_in_gp
-	new_pawn_ticket.save(ignore_permissions=True)
-	new_pawn_ticket.submit()
+	_submit_replacement(new_pawn_ticket, previous_pawn_ticket)
 	
 	update_connected_provisional_receipt(previous_pawn_ticket, "Pawn Ticket Jewelry", pawn_ticket, nxt_pt)
 	# Return something the client can use
 	return {"status": "ok", "old_pt": pawn_ticket, "new_pt_docname": new_pawn_ticket.name, "new_pt": nxt_pt}
 
-@frappe.whitelist()
-def transfer_to_next_pt_nj(pawn_ticket, nxt_pt):
+def _transfer_to_next_pt_nj(pawn_ticket, nxt_pt):
 	historical_rate(frappe.get_doc("Pawn Ticket Non Jewelry", pawn_ticket))
 	
     # cancel paper jammed pawn ticket
@@ -140,7 +136,6 @@ def transfer_to_next_pt_nj(pawn_ticket, nxt_pt):
 	frappe.db.set_value('Pawn Ticket Non Jewelry', pawn_ticket, 'change_status_date', today())
 	frappe.db.set_value('Pawn Ticket Non Jewelry', pawn_ticket, 'transfer_pt', nxt_pt)
 	frappe.db.set_value('Pawn Ticket Non Jewelry', pawn_ticket, 'docstatus', 2)
-	frappe.db.commit()
 
     # transfer paper jammed PT details to the next PT
 	previous_pawn_ticket = frappe.get_doc("Pawn Ticket Non Jewelry", pawn_ticket)
@@ -178,9 +173,77 @@ def transfer_to_next_pt_nj(pawn_ticket, nxt_pt):
 	new_pawn_ticket.last_j_sangla_date_in_gp = previous_pawn_ticket.last_j_sangla_date_in_gp
 	new_pawn_ticket.last_nj_sangla_date_in_branch = previous_pawn_ticket.last_nj_sangla_date_in_branch
 	new_pawn_ticket.last_nj_sangla_date_in_gp = previous_pawn_ticket.last_nj_sangla_date_in_gp
-	new_pawn_ticket.save(ignore_permissions=True)
-	new_pawn_ticket.submit()
+	_submit_replacement(new_pawn_ticket, previous_pawn_ticket)
 
 	update_connected_provisional_receipt(previous_pawn_ticket, "Pawn Ticket Non Jewelry", pawn_ticket, nxt_pt)
 	# Return something the client can use
 	return {"status": "ok", "old_pt": pawn_ticket, "new_pt_docname": new_pawn_ticket.name, "new_pt": nxt_pt}
+
+
+@frappe.whitelist()
+def transfer_to_next_pt_j(pawn_ticket, nxt_pt):
+    return _replace_ticket("Pawn Ticket Jewelry", pawn_ticket, nxt_pt, _transfer_to_next_pt_j)
+
+
+@frappe.whitelist()
+def transfer_to_next_pt_nj(pawn_ticket, nxt_pt):
+    return _replace_ticket("Pawn Ticket Non Jewelry", pawn_ticket, nxt_pt, _transfer_to_next_pt_nj)
+
+
+def _replace_ticket(doctype, name, next_number, transfer):
+    from pawnshop_management.operations_access_control.pawn_approvals import load_ticket
+    from frappe.utils import getdate
+    if getattr(frappe.local, 'request', None) and frappe.request.method != 'POST':
+        frappe.throw('Use POST to replace a pawn ticket.', frappe.PermissionError)
+    frappe.db.savepoint('printing_error_replacement')
+    try:
+        source = load_ticket(doctype, name, lock=True)
+        roles = set(frappe.get_roles())
+        if frappe.session.user != 'Administrator' and not roles.intersection({'Operations Manager', 'Support Team', 'Supervisor'}):
+            frappe.throw('You are not authorized to replace a printed pawn ticket.', frappe.PermissionError)
+        if source.docstatus != 1 or source.workflow_state != 'Active' or getdate(source.date_loan_granted) != getdate(today()):
+            frappe.throw('Printing Error is only available for Active tickets issued today.')
+        if source.get('transfer_pt'):
+            frappe.throw('This pawn ticket already has a replacement.')
+        # Serialize the shared branch numbering sequence, then check the number shown by the browser.
+        series = frappe.get_doc('Pawnshop Naming Series', source.branch, for_update=True)
+        code = frappe.db.get_value('Branch IP Addressing', source.branch, 'branch_code')
+        use_b = doctype == 'Pawn Ticket Non Jewelry' or source.item_series == 'B'
+        if not code or source.item_series not in ('A', 'B'):
+            frappe.throw('Check the branch code and pawn ticket series before replacing this ticket.')
+        expected = '{}-{}{}'.format(code, series.b_series if use_b else series.a_series, 'B' if use_b else '')
+        if next_number != expected:
+            frappe.throw('The next pawn ticket number changed. Reload and try again.')
+        result = transfer(name, next_number)
+        # The ticket controller also advances this counter. Use the locked current
+        # value here so a REPEATABLE-READ snapshot cannot overwrite a newer count.
+        field = 'b_series' if use_b else 'a_series'
+        frappe.db.set_value('Pawnshop Naming Series', source.branch, field, series.get(field) + 1)
+        return result
+    except Exception:
+        frappe.db.rollback(save_point='printing_error_replacement')
+        raise
+
+
+def _submit_replacement(new, source):
+    """A server-built, identical loan replacement inherits the original approval trail."""
+    from pawnshop_management.operations_access_control import pawn_approvals as approvals
+    from frappe.utils import now_datetime, cint
+    previous_context = getattr(frappe.local, 'paper_replacement_doc', None)
+    frappe.local.paper_replacement_doc = new
+    try:
+        new.save(ignore_permissions=True)
+        history = approvals.decode(source.get('approval_history'), [])
+        history.append(dict(version=cint(source.get('approval_version')),
+                            decision='Printing Error Replacement', user=frappe.session.user,
+                            time=str(now_datetime()), remarks='Replaces pawn ticket ' + source.name,
+                            source_ticket=source.name))
+        snapshot = approvals.decode(source.get('approval_snapshot'), {})
+        snapshot['replacement_source'] = source.name
+        # The replacement is already authorized by the submitted source; no new loan is granted.
+        approvals.write_state(new, 'Approved', snapshot, history, cint(source.get('approval_version')))
+        new.reload()
+        new.workflow_state = 'Active'
+        new.submit()
+    finally:
+        frappe.local.paper_replacement_doc = previous_context

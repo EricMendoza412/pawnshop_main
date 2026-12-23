@@ -55,3 +55,21 @@ The matrix is now maintained in **Pawnshop Management Settings → Approval Matr
 Balances, the View Approval Matrix dialog, decision routing and submission checks all read the saved table. Approval snapshots retain the matrix used for that round. A change affecting required approvers requires a fresh round; lowering the maximum below a ticket's exposure blocks its approval/submission. Changes that do not affect that ticket's requirements do not invalidate its prior approvals. Submitted tickets are not rewritten. Settings change history remains enabled. An empty or invalid matrix blocks processing instead of falling back to hard-coded limits.
 
 Local installation and verification completed: 36 unit tests (including existing Settings tests), UI adapter checks, and the rollback-only database integration harness passed. The integration test exercised a real Settings save, changed routing and ceiling, a fresh approval round, automatic submission, preserved snapshots, and preservation of edited rows when setup is rerun. Temporary Settings edits were rolled back; the installed local bands remain the original approved defaults. No production deployment was performed.
+
+## Printing Error replacement fix — December 23, 2026
+
+Printing Error previously cancelled and committed the source ticket before trying to submit a fresh ticket. The new approval checks treated that replacement as a new loan, which could reject it under the current matrix and leave the source cancelled.
+
+The replacement now uses one transaction, with rollback on any failure. Only a server-built replacement of a readable, Active ticket issued today qualifies for carrying forward the existing loan authorization. Ordinary new tickets, client flags, and arbitrary source links cannot obtain this exemption. The supported Printing Error officers remain Administrator, Operations Manager, Supervisor and Support Team. Conditional workflow transitions allow those officers to finish submitting the authorized replacement. Original approval history is retained, with an additional replacement event linking the source ticket. Renewal receipts are updated to the replacement number. Customer, principal, interest, inventory and loan dates are retained; outstanding balances are not doubled.
+
+The branch numbering row is locked and the requested next number must match it. Successful completion advances the matching counter from the locked current value. Repeated clicks, stale numbers and failed submissions do not create an extra replacement or permanently cancel the original.
+
+Verification: actual local MariaDB tests passed for Jewelry and Non Jewelry, including renewal receipts, with temporary Administrator, assigned Operations Manager, Supervisor and Support Team accounts. Forced final-submission failures rolled back source cancellation, replacement creation and numbering changes. Successful replacements were submitted and passed the print guard; balances, dates, interest and approval history were verified. All test records were rolled back. A read-only check found no recent local cancelled tickets pointing to missing replacements.
+
+The final counter consistency adjustment has unit coverage. A subsequent database rerun was not executed because the automatic permission reviewer hit its usage limit. No existing customer loan records were repaired or changed by the tests, and no production deployment was performed.
+
+To rerun the local rollback-only integration check:
+
+```sh
+/home/eric/frappe-bench13/env/bin/python -m pawnshop_management.operations_access_control.check_printing_error_integration --site dev.localhost
+```

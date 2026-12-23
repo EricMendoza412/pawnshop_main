@@ -42,18 +42,30 @@ test('auditor can navigate to Foreign Exchange by label or slug without cashier 
 	}
 });
 
-test('manager roles can reach VC Count with a restricted branch profile without opening other VC reports', () => {
+test('manager roles can reach VC Count and Turnover with a restricted branch profile', () => {
 	const branchAccess = { matches_branch_filter_role_profile: true, 'Vault Custodian': false };
 	for (const role of ['Auditor', 'Operations Manager']) {
 		for (const route of ['VC Count Consolidated', 'vc-count-consolidated']) {
 			const result = navigate({}, route, [role], branchAccess);
 			assert.equal(result.hidden('VC Count Report'), false);
-			assert.equal(result.hidden('VC Turnover Lists (J, NJ, SB)'), true);
+			assert.equal(result.hidden('VC Turnover Lists (J, NJ, SB)'), false);
 			assert.equal(result.redirects.length, 0);
 		}
-		assert.ok(navigate({}, 'VC Turnover List', [role], branchAccess).redirects.length > 0);
+		assert.equal(navigate({}, 'VC Turnover List', [role], branchAccess).redirects.length, 0);
 	}
 	assert.ok(navigate({}, 'VC Count Consolidated', ['Appraiser'], branchAccess).redirects.length > 0);
+});
+
+test('Accounting Analysts can reach Turnover while other custody reports stay restricted', () => {
+	const branchAccess = { matches_branch_filter_role_profile: true, 'Vault Custodian': false };
+	for (const route of ['VC Turnover List', 'vc-turnover-list', 'VC%20Turnover%20List']) {
+		const result = navigate({}, route, ['Accounting Analyst'], branchAccess);
+		assert.equal(result.hidden('VC Turnover Lists (J, NJ, SB)'), false);
+		assert.equal(result.hidden('VC Count Report'), true);
+		assert.equal(result.redirects.length, 0);
+	}
+	assert.ok(navigate({}, 'VC Count Consolidated', ['Accounting Analyst'], branchAccess).redirects.length > 0);
+	assert.ok(navigate({}, 'VC Turnover List', ['Appraiser'], branchAccess).redirects.length > 0);
 });
 
 test('unrelated users remain hidden and are redirected', () => {

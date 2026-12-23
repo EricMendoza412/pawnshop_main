@@ -58,6 +58,13 @@ def setup_workflows():
                 if not any(t.state == 'Pending Approval' and t.next_state == 'Active' and t.allowed == role for t in workflow.transitions):
                     workflow.append('transitions', dict(state='Pending Approval', action='Submit', next_state='Active',
                         allowed=role, allow_self_approval=1, condition='doc.approval_status == "Approved"'))
+            # Printing-error replacements are built and authorized on the server from
+            # a submitted loan. These officers need the final workflow transition too.
+            for role in ('Operations Manager', 'Supervisor', 'Support Team'):
+                if not any(t.state == 'Draft' and t.next_state == 'Active' and t.allowed == role for t in workflow.transitions):
+                    workflow.append('transitions', dict(state='Draft', action='Submit', next_state='Active',
+                        allowed=role, allow_self_approval=1,
+                        condition='doc.approval_status == "Approved" and "replacement_source" in (doc.approval_snapshot or "")'))
             workflow.save(ignore_permissions=True)
             # Align requests already queued by the earlier separate-status implementation.
             for ticket in frappe.get_all(dt, filters={'docstatus': 0, 'workflow_state': 'Draft',

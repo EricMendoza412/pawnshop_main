@@ -103,6 +103,7 @@ permission_query_conditions = {
 }
 #
 has_permission = {
+	"Provisional Receipt": "pawnshop_management.operations_access_control.provisional_receipt_reports.has_permission",
 	"Pawn Ticket Jewelry": "pawnshop_management.operations_access_control.pawn_approvals.has_permission",
 	"Pawn Ticket Non Jewelry": "pawnshop_management.operations_access_control.pawn_approvals.has_permission",
 	"Branch Role Assignment": "pawnshop_management.operations_access_control.doctype.branch_role_assignment.branch_role_assignment.has_permission",

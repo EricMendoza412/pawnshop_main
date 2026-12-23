@@ -1,53 +1,38 @@
 # Copyright (c) 2013, Rabie Moses Santillan and contributors
 # For license information, please see license.txt
 
-from hashlib import new
-from tokenize import String
-from unittest.util import strclass
 import frappe
 import re
-from frappe import _ # _ for to set the string into literal string
-from pawnshop_management.pawnshop_management.custom_codes.get_ip import get_ip_from_settings
+from frappe import _
+from pawnshop_management.operations_access_control.access_control import get_branch_from_request_ip, normalize_branch
 from pawnshop_management.operations_access_control.vault_custodian import require_vault_custodian_access
 
 
-OPERATIONS_MANAGER_ROLE = "Operations Manager"
+REVIEW_ROLES = {"Accounting Analyst", "Auditor", "Operations Manager", "System Manager"}
+
+
+def can_review_branches():
+	return frappe.session.user == "Administrator" or bool(REVIEW_ROLES.intersection(frappe.get_roles()))
+
+
+@frappe.whitelist()
+def get_branch_options():
+	branch = get_branch_from_request_ip()
+	if can_review_branches():
+		branches = frappe.get_all("Branch", pluck="name", order_by="name")
+		return {"branches": branches, "default": branch if branch in branches else None}
+	return {"branches": None, "default": branch}
 
 
 def execute(filters=None):
-	if OPERATIONS_MANAGER_ROLE not in frappe.get_roles(frappe.session.user):
-		require_vault_custodian_access(filters)
-	columns, data = [], []
-	status_value = getattr(filters, 'branch')
-	series = getattr(filters, 'series')
-	branch_fr_ip = ""
-	branch = ""
+	filters = frappe._dict(filters or {})
+	branch = normalize_branch(filters.get("branch")) or get_branch_from_request_ip()
+	if not can_review_branches():
+		branch = require_vault_custodian_access(branch=branch)
+	series = filters.get("series") or "A-Jewelry"
 	item_series = ""
 	pt_type = ""
-	current_ip = frappe.local.request_ip
-	branch_ip = get_ip_from_settings()
-	if str(current_ip) == str(branch_ip['cavite_city']):
-		branch_fr_ip = "Garcia's Pawnshop - CC"
-	elif str(current_ip) == str(branch_ip['poblacion']):
-		branch_fr_ip = "Garcia's Pawnshop - POB"
-	elif str(current_ip) == str(branch_ip['molino']):
-		branch_fr_ip = "Garcia's Pawnshop - MOL"
-	elif str(current_ip) == str(branch_ip['gtc']):
-		branch_fr_ip = "Garcia's Pawnshop - GTC"
-	elif str(current_ip) == str(branch_ip['tanza']):
-		branch_fr_ip = "Garcia's Pawnshop - TNZ"
-	elif str(current_ip) == str(branch_ip['alapan']):
-		branch_fr_ip = "Garcia's Pawnshop - BUC"
-	elif str(current_ip) == str(branch_ip['noveleta']):
-		branch_fr_ip = "Garcia's Pawnshop - NOV"
-	elif str(current_ip) == str(branch_ip['pascam']):
-		branch_fr_ip = "Garcia's Pawnshop - PSC"
 
-	if status_value == None:
-		branch = branch_fr_ip
-	else:
-		branch = status_value
-	
 	if series == "A-Jewelry":
 		item_series = "A"
 		pt_type = "Pawn Ticket Jewelry"
@@ -61,6 +46,8 @@ def execute(filters=None):
 		pt_type = "Agreement to Sell"
 
 	columns = get_columns(pt_type)
+	if not branch:
+		return columns, [], _("Select a branch to view the report.")
 
 	if pt_type == "Agreement to Sell":
 		data_active = frappe.get_all(pt_type, filters={'branch': branch, 'workflow_state': "Active"}, fields=['form_number', 'customer_tracker', 'customer_name', 'ats_tracking_no', 'total_value', 'date_of_sale', 'branch'])

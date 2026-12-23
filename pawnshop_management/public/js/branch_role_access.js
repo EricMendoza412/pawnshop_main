@@ -65,6 +65,12 @@
 		return (frappe.user_roles || []).some(role => ["Auditor", "Operations Manager"].includes(role));
 	}
 
+	function canViewVCTurnoverList() {
+		return frappe.session.user === "Administrator" || (frappe.user_roles || []).some(
+			role => ["Accounting Analyst", "Auditor", "Operations Manager", "System Manager"].includes(role)
+		);
+	}
+
 	function hideClosestNavigationItem(element) {
 		const container = element.closest(".ce-block, .shortcut-widget-box, .widget, .link-item, .desk-sidebar-item, a");
 		if (container) {
@@ -76,6 +82,7 @@
 	function routeMatches(href) {
 		return VC_ROUTES.some(route => {
 			if (route === "VC Count Consolidated" && canViewVCCountReport()) return false;
+			if (route === "VC Turnover List" && canViewVCTurnoverList()) return false;
 			const slug = route.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 			return href.includes(encodeURIComponent(route)) || href.includes(route) || href.includes(slug);
 		});
@@ -93,7 +100,10 @@
 
 		document.querySelectorAll("a, .widget, .shortcut-widget-box, .ce-block, .link-item").forEach(element => {
 			const href = element.getAttribute && (element.getAttribute("href") || "");
-			const restrictedLabels = canViewVCCountReport() ? VC_LABELS.filter(label => label !== "VC Count Report") : VC_LABELS;
+			const restrictedLabels = VC_LABELS.filter(label =>
+				!(label === "VC Count Report" && canViewVCCountReport()) &&
+				!(label === "VC Turnover Lists (J, NJ, SB)" && canViewVCTurnoverList())
+			);
 			if (routeMatches(href) || textMatches(element, restrictedLabels)) {
 				hideClosestNavigationItem(element);
 			}
