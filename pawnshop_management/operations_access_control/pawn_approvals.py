@@ -368,7 +368,8 @@ def validate(doc, method=None):
     if doc.docstatus == 0:
         amount(amount_of(doc), allow_zero=True)
     if (doc.is_new() and frappe.session.user != 'Administrator'
-            and 'Operations Manager' in frappe.get_roles() and not renewal_source(doc)):
+            and 'Operations Manager' in frappe.get_roles()
+            and not is_printing_replacement(doc) and not renewal_source(doc)):
         frappe.throw(_('Area/Operations Managers cannot initiate new sangla transactions.'), frappe.PermissionError)
 
 
@@ -376,7 +377,7 @@ def before_submit(doc, method=None):
     lock_customer(customer_of(doc))
     if doc.doctype == ATS:
         return  # Serialize balance changes, but never impose approval/amount limits on ATS.
-    if renewal_source(doc):
+    if is_printing_replacement(doc) or renewal_source(doc):
         return
     amount(amount_of(doc))
     info = balances(doc)
@@ -477,3 +478,9 @@ def apply_workflow(doc, action):
 @frappe.whitelist()
 def approval_matrix():
     return [{'minimum': low, 'maximum': high, 'approvers': list(roles)} for low, high, roles in get_matrix()]
+
+
+def is_printing_replacement(doc):
+    # Only the server replacement builder can install this exact Python object.
+    # A document field, flags value or client-supplied source link cannot grant the exemption.
+    return getattr(frappe.local, 'paper_replacement_doc', None) is doc
